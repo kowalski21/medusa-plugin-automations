@@ -22,6 +22,12 @@ export type ExecuteGraphInput = {
   /** Upper bound on node executions in one run. Stops cyclic graphs. */
   maxNodeExecutions?: number
   expressionLimits?: Partial<EvaluationLimits>
+  /**
+   * The node log of a failed run of this same graph. Its successful nodes are
+   * not run again: their recorded results are replayed, and execution carries
+   * on from the node that failed.
+   */
+  resume?: NodeRun[]
 }
 
 export type ExecuteGraphResult = {
@@ -46,6 +52,7 @@ export async function executeGraph({
   container,
   maxNodeExecutions = DEFAULT_MAX_NODE_EXECUTIONS,
   expressionLimits,
+  resume,
 }: ExecuteGraphInput): Promise<ExecuteGraphResult> {
   const nodeRuns: NodeRun[] = []
 
@@ -62,6 +69,14 @@ export async function executeGraph({
   const queue: { node: AutomationNode; input: unknown }[] = [
     { node: start, input: trigger.data },
   ]
+
+  if (resume) {
+    const replayed = replayRun(resume, queue, nodesById, graph, outputsByName)
+    if (typeof replayed === "string") {
+      return { status: "failed", node_runs: nodeRuns, error: replayed }
+    }
+    nodeRuns.push(...replayed)
+  }
 
   while (queue.length) {
     if (nodeRuns.length >= maxNodeExecutions) {
@@ -151,4 +166,52 @@ export async function executeGraph({
   }
 
   return { status: "success", node_runs: nodeRuns }
+}
+
+/** A recorded value that was cut short or could not be stored cannot stand in for the real one. */
+const isPlaceholder = (value: unknown) =>
+  typeof value === "string" && (value.startsWith("[truncated:") || value === "[not serialisable]")
+
+/**
+ * Plays a failed run's successful nodes back into the queue, without running
+ * them, until the queue stands at the node that failed. Returns the replayed
+ * entries for the new run's log, or a message when the run cannot be resumed.
+ */
+function replayRun(
+  recorded: NodeRun[],
+  queue: { node: AutomationNode; input: unknown }[],
+  nodesById: Map<string, AutomationNode>,
+  graph: AutomationGraph,
+  outputsByName: Record<string, unknown>
+): NodeRun[] | string {
+  const last = recorded[recorded.length - 1]
+  if (!last || last.status !== "failed") {
+    return "Only a run that stopped at a failed node can be retried from it"
+  }
+
+  const replayed: NodeRun[] = []
+  for (const item of recorded.slice(0, -1)) {
+    const entry = queue.shift()
+    if (item.status !== "success" || !entry || entry.node.id !== item.node_id) {
+      return "The recorded run does not match its graph, so it cannot be resumed. Run it again from the start"
+    }
+    if (isPlaceholder(item.output)) {
+      return `The saved result of "${item.node_name}" was too large to keep, so the run cannot be resumed. Run it again from the start`
+    }
+
+    outputsByName[entry.node.name] = item.output
+    replayed.push({ ...item, reused: true })
+
+    const branch = item.branch ?? "main"
+    for (const connection of graph.connections) {
+      if (connection.source === item.node_id && (connection.output ?? "main") === branch) {
+        queue.push({ node: nodesById.get(connection.target)!, input: item.output })
+      }
+    }
+  }
+
+  if (queue[0]?.node.id !== last.node_id) {
+    return "The recorded run does not match its graph, so it cannot be resumed. Run it again from the start"
+  }
+  return replayed
 }

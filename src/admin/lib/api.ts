@@ -335,3 +335,16 @@ export const useCronPreview = (cron: string, timezone: string) =>
         { query: { cron: cron.trim(), timezone: timezone.trim() } }
       ),
   })
+
+/** Retries a failed run from the node that failed. Makes a new run. */
+export const useRetryRun = (id: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (runId: string) =>
+      sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/runs/${runId}/retry`, {
+        method: "POST",
+        body: {},
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["automation-runs", id] }),
+  })
+}

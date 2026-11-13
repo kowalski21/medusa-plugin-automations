@@ -4,12 +4,15 @@ import {
   createStep,
   createWorkflow,
 } from "@medusajs/framework/workflows-sdk"
+import { MedusaError } from "@medusajs/framework/utils"
 import AutomationModuleService from "../modules/automation/service"
 import { notifyRunFailed } from "../failure-handler"
 import { executeGraph } from "../runner"
 import {
   AUTOMATION_MODULE,
   AutomationGraph,
+  AutomationTrigger,
+  NodeRun,
   RUN_AUTOMATION_WORKFLOW_ID,
   RunAutomationInput,
   RunAutomationOutput,
@@ -29,18 +32,44 @@ export const runAutomationStep = createStep(
 
     const automation = await service.retrieveAutomation(input.automation_id)
 
+    // A retry runs the graph the failed run used, so its recorded results still fit
+    let graph = automation.graph as unknown as AutomationGraph
+    let version: number | null = automation.version
+    let trigger = input.trigger
+    let resume: NodeRun[] | undefined
+    if (input.resume_from_run_id) {
+      const failed = await service.retrieveAutomationRun(input.resume_from_run_id)
+      if (failed.automation_id !== automation.id || failed.status !== "failed" || failed.execution_mode !== "simple") {
+        throw new MedusaError(
+          MedusaError.Types.NOT_ALLOWED,
+          "Only a failed run of this automation, run in simple mode, can be retried from its failed node"
+        )
+      }
+      resume = ((failed.node_runs as { items?: NodeRun[] } | null)?.items ?? []) as NodeRun[]
+      trigger = { ...(failed.trigger as unknown as AutomationTrigger), retry_of: failed.id }
+      version = failed.version
+      if (failed.version !== null) {
+        const [saved] = await service.listAutomationVersions({
+          automation_id: automation.id,
+          version: failed.version,
+        })
+        if (saved) graph = saved.graph as unknown as AutomationGraph
+      }
+    }
+
     const run = await service.createAutomationRuns({
       automation_id: automation.id,
       status: "running",
-      version: automation.version,
-      trigger: input.trigger as unknown as Record<string, unknown>,
+      version,
+      trigger: trigger as unknown as Record<string, unknown>,
       node_runs: { items: [] },
       transaction_id: context.transactionId ?? null,
     })
 
     const result = await executeGraph({
-      graph: automation.graph as unknown as AutomationGraph,
-      trigger: input.trigger,
+      graph,
+      trigger,
+      resume,
       automation: {
         id: automation.id,
         name: automation.name,

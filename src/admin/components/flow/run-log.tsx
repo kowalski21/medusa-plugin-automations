@@ -73,7 +73,14 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
               }}
             >
               <span style={{ color: "var(--fg-muted, #a1a1aa)" }}>{index + 1}</span>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.node_name}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {item.node_name}
+                {item.reused && (
+                  <span title="Copied from the run this one retries; not run again" style={{ marginLeft: 6, fontSize: 10, color: "var(--fg-muted, #a1a1aa)", border: "1px solid var(--border-base, #e4e4e7)", borderRadius: 4, padding: "0 4px" }}>
+                    reused
+                  </span>
+                )}
+              </span>
               <StatusBadge color={COLOR[item.status]}>{item.status}</StatusBadge>
               <span style={{ color: "var(--fg-subtle, #71717a)" }}>{duration(item) ?? ""}</span>
               <span

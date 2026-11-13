@@ -25,14 +25,16 @@ export async function startAutomationRun(args: {
   container: MedusaContainer
   automationId: string
   trigger: AutomationTrigger
+  /** Retry this failed run from the node that failed (simple mode only). */
+  resumeFromRunId?: string
 }): Promise<StartedRun> {
-  const { container, automationId, trigger } = args
+  const { container, automationId, trigger, resumeFromRunId } = args
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
   const automation = await service.retrieveAutomation(automationId)
 
   if (automation.execution_mode !== "durable") {
     const { result } = await runAutomationWorkflow(container).run({
-      input: { automation_id: automation.id, trigger },
+      input: { automation_id: automation.id, trigger, resume_from_run_id: resumeFromRunId },
     })
     return result
   }

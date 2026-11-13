@@ -203,6 +203,11 @@ export function RunSummary({ automation, run, switching, onSwitchMode }: RunProp
               <Badge size="2xsmall">{run.execution_mode}{run.version ? ` · v${run.version}` : ""}</Badge>
             </div>
             <Text size="xsmall" className="text-ui-fg-subtle">{new Date(run.created_at).toLocaleString()}</Text>
+            {run.trigger?.retry_of && (
+              <Text size="xsmall" className="text-ui-fg-subtle">
+                Retry of an earlier failed run. Nodes marked reused were not run again.
+              </Text>
+            )}
             {run.error && (
               <Text size="small" className="text-ui-fg-error" style={{ wordBreak: "break-word" }}>{run.error}</Text>
             )}

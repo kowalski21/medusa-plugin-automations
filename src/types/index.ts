@@ -69,6 +69,8 @@ export type AutomationTrigger = {
   data: unknown
   /** Set when `type` is `automation`. */
   parent?: AutomationTriggerParent
+  /** Set when this run retries a failed one from the node that failed. */
+  retry_of?: string
 }
 
 export type NodeRun = {
@@ -79,6 +81,8 @@ export type NodeRun = {
   input: unknown
   output?: unknown
   branch?: string
+  /** Copied from the run this one retries; the node was not executed again. */
+  reused?: boolean
   /** Text the node printed (the `log` node), shown in the run log. */
   logs?: string[]
   error?: string
@@ -89,6 +93,8 @@ export type NodeRun = {
 export type RunAutomationInput = {
   automation_id: string
   trigger: AutomationTrigger
+  /** Retry this failed run from the node that failed, reusing what it already did. */
+  resume_from_run_id?: string
 }
 
 export type RunAutomationOutput = {

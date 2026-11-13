@@ -221,6 +221,18 @@ is `webhook`.
   returns its next five times. Run `medusa db:migrate` after upgrading: the
   automation table gains `trigger_cron`, `trigger_timezone` and `next_run_at`.
 
+### Retrying a failed run
+
+`POST /admin/automations/:id/runs/:run_id/retry` continues a failed run from the
+node that failed. It makes a new run (`trigger.retry_of` is the failed run's id).
+The nodes that had succeeded are copied into it, marked `reused`, and are not run
+again, so a charge or an email made before the failure is not repeated. The new
+run uses the graph version the failed run used, not the current one. Only
+simple-mode runs that stopped at a failed node can be retried: a durable run is
+rolled back when it fails, so it has to be run again from the start. A retry can
+itself fail and be retried. In the admin it is the **Retry from failed node**
+button.
+
 ### Running one automation from another
 
 `run_automation` starts another automation with the node's `input` (default:

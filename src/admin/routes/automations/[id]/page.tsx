@@ -21,6 +21,7 @@ import {
   useAutomationVersions,
   useRestoreVersion,
   useNodeTypes,
+  useRetryRun,
   useSaveAutomation,
   useWorkflowCatalog,
 } from "../../../lib/api"
@@ -167,6 +168,17 @@ const AutomationPage = () => {
       ? undefined
       : runList.find((r) => r.id === choice) ??
         (choice ? undefined : (wantsActive ? unfinished : undefined) ?? runList[0])
+
+  // Retry: continues a failed simple-mode run from the node that failed. Durable runs are rolled
+  // back when they fail, so there is nothing to continue from.
+  const retry = useRetryRun(id)
+  const runItems = run?.node_runs?.items ?? []
+  const canRetry =
+    !editing &&
+    run?.status === "failed" &&
+    run.execution_mode === "simple" &&
+    automation.data?.automation.execution_mode === "simple" &&
+    runItems[runItems.length - 1]?.status === "failed"
 
   // Replay: walks the run's nodes one by one so the path and the pulse can be watched,
   // since a run that finishes in milliseconds is over before anything can be seen.
@@ -365,6 +377,25 @@ const AutomationPage = () => {
             </Select.Content>
               </Select>
             </div>
+            {canRetry && (
+              <Button
+                size="small"
+                variant="secondary"
+                isLoading={retry.isPending}
+                onClick={() =>
+                  retry.mutate(run!.id, {
+                    onSuccess: ({ run: next }) => {
+                      setChoice(next.id)
+                      setSelectedId(null)
+                      next.status === "success" ? toast.success("Retry succeeded") : toast.error(next.error ?? "The retry failed too")
+                    },
+                    onError: (error) => toast.error((error as Error).message),
+                  })
+                }
+              >
+                Retry from failed node
+              </Button>
+            )}
             {overlayRun && overlayItems.length > 0 && (
               <Button size="small" variant="secondary" disabled={replaying} onClick={() => { setSelectedId(null); setPlay(overlayRun.id) }}>
                 Replay
