@@ -103,3 +103,39 @@ export function parseFilters(query: Record<string, unknown>): Record<string, unk
 
   return filters
 }
+
+const RUN_STATUSES = ["running", "waiting", "success", "failed"]
+
+const asDate = (value: unknown): Date | null => {
+  if (typeof value !== "string" || !value.trim()) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/**
+ * Run list filters from the query string: `status` is running, waiting,
+ * success or failed; `from` and `to` bound when the run started (ISO dates or
+ * times); `automation_id` limits it to one automation. `q` is matched
+ * separately because it needs the names of automations (see `runSearch`).
+ * Values that are not understood are ignored.
+ */
+export function parseRunFilters(query: Record<string, unknown>): Record<string, unknown> {
+  const filters: Record<string, unknown> = {}
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
+
+  const status = text(query.status)
+  if (RUN_STATUSES.includes(status)) filters.status = status
+
+  const automationId = text(query.automation_id)
+  if (automationId) filters.automation_id = automationId
+
+  const from = asDate(query.from)
+  const to = asDate(query.to)
+  if (from || to) {
+    filters.created_at = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
+  }
+  return filters
+}
+
+/** The text pattern for a search, with `%`, `_` and `\` matched literally. */
+export const searchPattern = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`

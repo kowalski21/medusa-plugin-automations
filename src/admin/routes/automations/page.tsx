@@ -195,6 +195,9 @@ const AutomationsPage = () => {
           </Text>
         </div>
         <div className="flex items-center gap-x-2">
+          <Link to="/automations/runs">
+            <Button size="small" variant="secondary">All runs</Button>
+          </Link>
           <Link to="/automations/catalog">
             <Button size="small" variant="secondary">Workflow catalog</Button>
           </Link>

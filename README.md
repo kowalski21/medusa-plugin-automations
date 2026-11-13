@@ -184,6 +184,8 @@ node fails the run. A run stops after 200 node executions.
 | Route | Purpose |
 |---|---|
 | `GET /admin/automations` | List (`limit`, `offset`, `q`, `trigger_type` (manual, event, webhook, cron), `status` = `active`/`inactive`, `in_progress=true`), each with `running_runs` and `waiting_runs` |
+| `GET /admin/automation-runs` | Runs of every automation, newest first (`limit`, `offset`, `status` = running/waiting/success/failed, `from`, `to` as ISO dates or times, `automation_id`, `q` matching the automation's name, the run id or the error). Each run has `automation_name`; the node log is left out |
+| `GET /admin/automations/:id/runs/:run_id` | One run with its node log |
 | `POST /admin/automations` | Create |
 | `GET /admin/automations/:id` | Retrieve |
 | `POST /admin/automations/:id` | Update |

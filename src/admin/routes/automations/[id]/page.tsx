@@ -19,6 +19,7 @@ import {
   useAutomationRuns,
   useAutomationVersion,
   useAutomationVersions,
+  useAutomationRun,
   useRestoreVersion,
   useNodeTypes,
   useRetryRun,
@@ -80,7 +81,9 @@ const AutomationPage = () => {
     }
   }
 
-  const [choice, setChoice] = useState<string | undefined>()
+  // ?run=<id> (from the runs page) opens that run; ?run=active opens the newest unfinished one
+  const runParam = searchParams.get("run")
+  const [choice, setChoice] = useState<string | undefined>(runParam && runParam !== "active" ? runParam : undefined)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // while editing, the changes live here until they are saved
   const [draft, setDraft] = useState<AutomationGraph | null>(null)
@@ -158,7 +161,9 @@ const AutomationPage = () => {
     []
   )
 
-  const runList = runs.data?.runs ?? []
+  // a run chosen from the runs page may be older than the ones listed here
+  const asked = useAutomationRun(id, choice && choice !== NO_RUN && !(runs.data?.runs ?? []).some((r) => r.id === choice) ? choice : undefined)
+  const runList = asked.data && !(runs.data?.runs ?? []).some((r) => r.id === asked.data.run.id) ? [asked.data.run, ...(runs.data?.runs ?? [])] : runs.data?.runs ?? []
   // the newest run is shown until one is chosen
   // from the list's "in progress" badge (?run=active): the newest run that has not finished
   const wantsActive = searchParams.get("run") === "active"

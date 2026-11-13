@@ -348,3 +348,13 @@ export const useRetryRun = (id: string) => {
     onSuccess: () => client.invalidateQueries({ queryKey: ["automation-runs", id] }),
   })
 }
+
+/** One run with its node log; used to open a run that is older than the ones the page lists. */
+export const useAutomationRun = (id: string, runId: string | undefined) =>
+  useQuery({
+    queryKey: ["automation-run", id, runId],
+    enabled: Boolean(runId),
+    staleTime: 30_000,
+    retry: false,
+    queryFn: () => sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/runs/${runId}`),
+  })
