@@ -12,6 +12,10 @@ const AutomationNode = z.object({
       timeout_seconds: z.number().int().min(1).max(3600).optional(),
     })
     .optional(),
+  pinned: z
+    .object({ output: z.unknown() })
+    .refine((p) => JSON.stringify(p.output ?? null).length <= 100_000, "Pinned data is limited to 100 KB")
+    .optional(),
 })
 
 const AutomationConnection = z.object({
@@ -51,4 +55,14 @@ export type AdminRunAutomationType = z.infer<typeof AdminRunAutomation>
 export const AdminRunAutomation = z.object({
   /** Passed to the automation as the trigger data. */
   data: z.unknown().optional(),
+})
+
+export type AdminRunNodeType = z.infer<typeof AdminRunNode>
+export const AdminRunNode = z.object({
+  /** For a node that is not saved yet. */
+  type: z.string().min(1).optional(),
+  /** Unsaved settings to try instead of the saved ones. */
+  parameters: z.record(z.string(), z.unknown()).optional(),
+  /** Overrides where the input would come from. */
+  input: z.unknown().optional(),
 })

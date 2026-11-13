@@ -223,6 +223,22 @@ export const useRunAutomation = (id: string) => {
   })
 }
 
+export type NodeTryResult = {
+  node_run: NodeRun
+  input_source: "given" | "pinned" | "last_run" | "none"
+  from_run_id?: string
+}
+
+/** Runs one node on its own, for real, with the last real (or pinned) input. */
+export const useRunNode = (automationId: string) =>
+  useMutation({
+    mutationFn: (args: { nodeId: string; type: string; parameters?: Record<string, unknown> }) =>
+      sdk.client.fetch<NodeTryResult>(`/admin/automations/${automationId}/nodes/${args.nodeId}/run`, {
+        method: "POST",
+        body: { type: args.type, parameters: args.parameters },
+      }),
+  })
+
 const refreshCatalog = (client: ReturnType<typeof useQueryClient>, workflowId: string) =>
   Promise.all([
     client.invalidateQueries({ queryKey: ["automation-workflow", workflowId] }),

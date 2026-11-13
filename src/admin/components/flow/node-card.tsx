@@ -2,6 +2,7 @@ import {
   Adjustments,
   ArrowUturnLeft,
   Bolt,
+  MapPin,
   Clock,
   CodeBranch,
   GlobeEurope,
@@ -133,7 +134,7 @@ const Badge = ({ corner, background, title, children }: { corner: string; backgr
     title={title}
     style={{
       position: "absolute",
-      ...(corner === "tr" ? { top: -7, right: -7 } : corner === "tl" ? { top: -7, left: -7 } : { bottom: -7, right: -7 }),
+      ...(corner === "tr" ? { top: -7, right: -7 } : corner === "tl" ? { top: -7, left: -7 } : corner === "bl" ? { bottom: -7, left: -7 } : { bottom: -7, right: -7 }),
       minWidth: 18,
       height: 18,
       padding: "0 4px",
@@ -221,6 +222,11 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
         )}
         {!hasErrors && data.runs > 1 && (
           <Badge corner="tl" background="var(--fg-muted, #71717a)" title={`Ran ${data.runs} times`}>×{data.runs}</Badge>
+        )}
+        {data.node.pinned && (
+          <Badge corner="bl" background="var(--bg-interactive, #3b82f6)" title="Pinned: test runs use the saved sample instead of running this node">
+            <MapPin style={{ width: 9, height: 9, verticalAlign: "-1px" }} />
+          </Badge>
         )}
         {extras.length > 0 && (
           <Badge corner="br" background="var(--fg-muted, #71717a)" title={extras.join("\n")}>

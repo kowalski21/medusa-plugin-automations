@@ -5,6 +5,7 @@ import { useWorkflowDetail, useWorkflowOutputs, type JsonSchema, type NodeTypeIn
 import { buildScope } from "../../lib/expression-scope"
 import { ExpressionScopeContext } from "./expression-input"
 import { AutomationPicker } from "./automation-picker"
+import { NodeData } from "./node-data"
 import { SchemaForm } from "./schema-form"
 import { SchemaOutline } from "./schema-outline"
 import { WorkflowPicker } from "./workflow-picker"
@@ -236,6 +237,15 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
             Ctrl+Space opens them. <code>$json</code> is the previous node's output.
           </Text>
         </div>
+      )}
+
+      {node.type !== "trigger" && automationId && !nodeInfo.get(node.type)?.durable_only && (nodeInfo.get(node.type)?.outputs?.length ?? 1) <= 1 && !nodeInfo.get(node.type)?.outputs_from && (
+        <NodeData
+          node={node}
+          automationId={automationId}
+          lastOutput={run?.node_runs?.items.filter((n) => n.node_id === node.id).pop()}
+          onPin={(pinned) => onChange({ pinned })}
+        />
       )}
 
       {durable && node.type !== "trigger" && (

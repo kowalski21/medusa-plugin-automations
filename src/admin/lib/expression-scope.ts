@@ -74,6 +74,8 @@ function outputOf(
   latest: Map<string, NodeRun>,
   seen = new Set<string>()
 ): Sample {
+  const pinnedNode = graph.nodes.find((n) => n.id === nodeId)?.pinned
+  if (pinnedNode) return { value: pinnedNode.output, source: "run" }
   const ran = latest.get(nodeId)
   if (ran && ran.status === "success" && ran.output !== undefined) {
     return { value: ran.output, source: "run" }

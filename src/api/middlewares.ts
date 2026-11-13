@@ -6,6 +6,7 @@ import { AdminUpdateWorkflowOverride } from "./admin/automation-workflows/valida
 import {
   AdminCreateAutomation,
   AdminRunAutomation,
+  AdminRunNode,
   AdminUpdateAutomation,
 } from "./admin/automations/validators"
 
@@ -30,6 +31,11 @@ export default defineMiddlewares({
       method: ["POST"],
       matcher: "/admin/automations/:id/run",
       middlewares: [validateAndTransformBody(AdminRunAutomation)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automations/:id/nodes/:nodeId/run",
+      middlewares: [validateAndTransformBody(AdminRunNode)],
     },
   ],
 })

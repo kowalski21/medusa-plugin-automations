@@ -191,6 +191,7 @@ node fails the run. A run stops after 200 node executions.
 | `POST /admin/automations/:id` | Update |
 | `DELETE /admin/automations/:id` | Delete |
 | `POST /admin/automations/:id/run` | Run now with `{ "data": ... }` |
+| `POST /admin/automations/:id/nodes/:node_id/run` | Run one node alone, for real, with no run record. Body (all optional): `parameters` (unsaved settings to try), `type` (for a node not saved yet), `input`. Returns `node_run`, `input_source` and `from_run_id` |
 | `GET /admin/automations/:id/runs` | Run history with the per-node log |
 | `GET /admin/automation-nodes` | Available node types |
 | `GET /admin/automation-workflows` | Workflows found in the app (`q`, `source`, `category`) |
@@ -317,6 +318,24 @@ Register custom nodes in every process that runs automations (for example from
 to refuse it in `simple` mode. A node can also define `check(parameters)`, which
 returns messages for problems a JSON Schema cannot express (the `wait` node uses
 it to require `seconds` or `until`); saving is refused while it returns any.
+
+### Trying a node and pinning data
+
+In the node editor, **Run this node** runs one node alone with its current
+(even unsaved) settings. Its input is, in order: the input you gave through the
+API, the pinned output of the node before it, else what the node received in the
+newest run that reached it, else an empty object. `$('Name')` reads come from
+pinned samples first, then that run. The effects are real (an HTTP node sends
+its request), nothing is written to the run history, and nodes that pause a run
+(`wait`) cannot be tried this way.
+
+**Pin** saves a sample output on the node (`node.pinned = { output }`, up to
+100 KB, from a result, the last run or typed in). A pinned node is not executed
+in a *manual* run (the Test run button and `POST .../run`): its sample is passed
+on and the run log marks it `pinned`. Scheduled, event, webhook and
+automation-started runs, and durable runs, ignore pins and run the node.
+Editor suggestions use the sample. Nodes with several outputs (`if`, `switch`)
+cannot be pinned.
 
 ## Workflow discovery
 

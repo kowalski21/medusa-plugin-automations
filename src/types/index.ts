@@ -37,6 +37,12 @@ export type AutomationNode = {
   /** Node settings. String values starting with `=` are expressions. */
   parameters?: Record<string, unknown>
   options?: AutomationNodeOptions
+  /**
+   * Fixed sample output. Manual test runs skip this node and pass the sample
+   * on instead, so later nodes can be built against stable data. Scheduled,
+   * event and webhook runs ignore it.
+   */
+  pinned?: { output: unknown }
 }
 
 export type AutomationConnection = {
@@ -83,6 +89,8 @@ export type NodeRun = {
   branch?: string
   /** Copied from the run this one retries; the node was not executed again. */
   reused?: boolean
+  /** The node was not executed: its pinned sample was used as the output. */
+  pinned?: boolean
   /** Text the node printed (the `log` node), shown in the run log. */
   logs?: string[]
   error?: string

@@ -34,7 +34,7 @@ export function TestRunPanel({ automation, lastRun, onStarted }: Props) {
       <Heading level="h2">Test run</Heading>
       <Text size="small" className="text-ui-fg-subtle">
         Runs the saved version (v{automation.version}) now, whatever its trigger and whether or not it is active. Its
-        effects are real: workflows and HTTP calls run for real.
+        effects are real: workflows and HTTP calls run for real, except nodes with pinned data, which are skipped.
       </Text>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>

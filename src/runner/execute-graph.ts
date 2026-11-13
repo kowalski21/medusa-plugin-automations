@@ -100,6 +100,29 @@ export async function executeGraph({
     })
 
     try {
+      if (node.pinned && trigger.type === "manual" && node.type !== TRIGGER_NODE_TYPE) {
+        // a pinned node is not run: its sample stands in for the result
+        outputsByName[node.name] = node.pinned.output
+        nodeRuns.push({
+          node_id: node.id,
+          node_name: node.name,
+          node_type: node.type,
+          status: "success",
+          input: forLog(input),
+          output: forLog(node.pinned.output),
+          branch: "main",
+          pinned: true,
+          started_at: startedAt,
+          finished_at: startedAt,
+        })
+        for (const connection of graph.connections) {
+          if (connection.source === node.id && (connection.output ?? "main") === "main") {
+            queue.push({ node: nodesById.get(connection.target)!, input: node.pinned.output })
+          }
+        }
+        continue
+      }
+
       const definition = getNode(node.type)!
       const parameters = resolveParameters(
         node.parameters ?? {},
