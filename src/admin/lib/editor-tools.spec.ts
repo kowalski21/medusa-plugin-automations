@@ -148,6 +148,25 @@ describe("export and import", () => {
     expect((parseFile(JSON.stringify({ ...f, trigger_type: "x" })) as any).error).toMatch(/trigger type/)
   })
 
+  it("carries several triggers, with their filters, but not a schedule's next time", () => {
+    const multi = {
+      ...automation,
+      triggers: [
+        { id: "a", type: "event", event: "order.placed", filter: "$json.total > 100" },
+        { id: "b", type: "cron", cron: "0 9 * * *", timezone: "UTC", next_run_at: "2026-01-01T09:00:00.000Z" },
+        { id: "c", type: "webhook" },
+      ],
+    }
+    const text = JSON.stringify(toFile(multi as any))
+    expect(text).not.toContain("next_run_at")
+    const parsed = parseFile(text)
+    if (!("file" in parsed)) throw new Error(parsed.error)
+    expect(parsed.file.triggers).toHaveLength(3)
+    expect(toCreateBody(parsed.file).triggers?.[0]).toMatchObject({ filter: "$json.total > 100" })
+    // one trigger needs no list: the single fields say it
+    expect(JSON.parse(JSON.stringify(toFile(automation as any))).triggers).toBeUndefined()
+  })
+
   it("names the file after the automation", () => {
     expect(fileNameFor("My flow! #1")).toBe("my-flow-1.automation.json")
     expect(fileNameFor("!!!")).toBe("automation.automation.json")

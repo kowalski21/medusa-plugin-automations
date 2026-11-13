@@ -3,6 +3,7 @@ import { MedusaError } from "@medusajs/framework/utils"
 import AutomationModuleService from "../../../../modules/automation/service"
 import { AUTOMATION_MODULE } from "../../../../types"
 import { startAutomationRun } from "../../../../durable"
+import { triggersOf } from "../../../../triggers"
 
 /**
  * Public webhook trigger. The token in the URL is the only credential, so
@@ -13,15 +14,12 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const service: AutomationModuleService = req.scope.resolve(AUTOMATION_MODULE)
 
   const [automation] = await service.listAutomations(
-    {
-      webhook_token: req.params.token,
-      trigger_type: "webhook",
-      is_active: true,
-    },
-    { select: ["id"], take: 1 }
+    { webhook_token: req.params.token, is_active: true },
+    { select: ["id", "triggers", "trigger_type", "trigger_event"], take: 1 }
   )
+  const webhook = automation && triggersOf(automation as any).find((t) => t.type === "webhook")
 
-  if (!automation) {
+  if (!automation || !webhook) {
     throw new MedusaError(MedusaError.Types.NOT_FOUND, "Webhook not found")
   }
 
@@ -30,6 +28,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     automationId: automation.id,
     trigger: {
       type: "webhook",
+      trigger_id: webhook.id,
       data: { body: req.body ?? null, query: req.query },
     },
   })

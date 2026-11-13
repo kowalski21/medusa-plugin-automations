@@ -1,4 +1,5 @@
 import { CronExpressionParser } from "cron-parser"
+import type { TriggerConfig } from "../triggers"
 
 /**
  * Cron schedules: five fields (minute hour day-of-month month day-of-week) in
@@ -88,4 +89,36 @@ export function scheduleFor(
     return null
   }
   return nextCronRun(automation.trigger_cron, automation.trigger_timezone, from)
+}
+
+/**
+ * Sets each cron trigger's next time and returns the earliest, which is what
+ * the automation's `next_run_at` holds. While the automation is inactive no
+ * trigger has a next time. A trigger keeps its stored time when its schedule
+ * is the same as before (`previous`, by id), so saving an unrelated change
+ * never skips or repeats a tick.
+ */
+export function scheduleTriggers(
+  triggers: TriggerConfig[],
+  active: boolean,
+  previous: TriggerConfig[] = [],
+  from: Date = new Date()
+): { triggers: TriggerConfig[]; next_run_at: Date | null } {
+  let earliest: Date | null = null
+  const scheduled = triggers.map((trigger): TriggerConfig => {
+    if (trigger.type !== "cron") return trigger
+    let next: Date | null = null
+    if (active) {
+      const before = previous.find((p) => p.id === trigger.id)
+      const same =
+        before?.type === "cron" &&
+        before.cron === trigger.cron &&
+        (before.timezone ?? null) === (trigger.timezone ?? null) &&
+        before.next_run_at
+      next = same ? new Date(before.next_run_at as string) : nextCronRun(trigger.cron, trigger.timezone, from)
+    }
+    if (next && (!earliest || next < earliest)) earliest = next
+    return { ...trigger, next_run_at: next ? next.toISOString() : null }
+  })
+  return { triggers: scheduled, next_run_at: earliest }
 }

@@ -1,11 +1,21 @@
 import { randomBytes } from "node:crypto"
 import { MedusaError } from "@medusajs/framework/utils"
 import { validateGraph } from "../../../runner"
+import { checkExpression } from "../../../expression"
 import { cronProblem } from "../../../scheduling/cron"
+import {
+  MAX_TRIGGERS,
+  cleanTriggers,
+  columnsFor,
+  filterExpression,
+  triggerFromColumns,
+  triggersOf,
+  type TriggerConfig,
+  type WithTriggers,
+} from "../../../triggers"
 import {
   AutomationExecutionMode,
   AutomationGraph,
-  AutomationTriggerType,
 } from "../../../types"
 
 export const DEFAULT_GRAPH: AutomationGraph = {
@@ -17,27 +27,44 @@ export function generateWebhookToken(): string {
   return randomBytes(24).toString("hex")
 }
 
+/** What is wrong with a list of triggers, one message per problem. */
+export function triggerProblems(triggers: TriggerConfig[]): string[] {
+  const problems: string[] = []
+  if (triggers.length > MAX_TRIGGERS) problems.push(`triggers: at most ${MAX_TRIGGERS} are allowed`)
+  if (triggers.filter((t) => t.type === "webhook").length > 1) {
+    problems.push("triggers: an automation has one webhook URL, so it can have one webhook trigger")
+  }
+  const ids = new Set<string>()
+  triggers.forEach((trigger, index) => {
+    const at = `triggers[${index}]`
+    if (trigger.id) {
+      if (ids.has(trigger.id)) problems.push(`${at}: the id "${trigger.id}" is used twice`)
+      ids.add(trigger.id)
+    }
+    if (trigger.type === "event") {
+      if (!trigger.event?.trim()) problems.push(`${at}: an event trigger needs an event name`)
+      if (trigger.filter?.trim()) {
+        const problem = checkExpression(filterExpression(trigger.filter))
+        if (problem) problems.push(`${at}.filter: ${problem}`)
+      }
+    } else if (trigger.type === "cron") {
+      const problem = cronProblem(trigger.cron, trigger.timezone)
+      if (problem) problems.push(`${at}: ${problem}`)
+    }
+  })
+  return problems
+}
+
 /** Throws a 400 when the automation could not run as configured. */
 export function assertValidAutomation(automation: {
   graph: AutomationGraph
-  trigger_type: AutomationTriggerType
-  trigger_event?: string | null
-  trigger_cron?: string | null
-  trigger_timezone?: string | null
+  triggers: TriggerConfig[]
   execution_mode?: AutomationExecutionMode
 }): void {
-  const problems = validateGraph(automation.graph, {
-    mode: automation.execution_mode ?? "simple",
-  })
-
-  if (automation.trigger_type === "event" && !automation.trigger_event) {
-    problems.push("trigger_event is required when trigger_type is event")
-  }
-
-  if (automation.trigger_type === "cron") {
-    const problem = cronProblem(automation.trigger_cron, automation.trigger_timezone)
-    if (problem) problems.push(problem)
-  }
+  const problems = [
+    ...validateGraph(automation.graph, { mode: automation.execution_mode ?? "simple" }),
+    ...triggerProblems(automation.triggers),
+  ]
 
   if (problems.length) {
     throw new MedusaError(MedusaError.Types.INVALID_DATA, problems.join("; "))
@@ -139,3 +166,39 @@ export function parseRunFilters(query: Record<string, unknown>): Record<string, 
 
 /** The text pattern for a search, with `%`, `_` and `\` matched literally. */
 export const searchPattern = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+
+type TriggerBody = {
+  triggers?: unknown[]
+  trigger_type?: string
+  trigger_event?: string | null
+  trigger_cron?: string | null
+  trigger_timezone?: string | null
+}
+
+/**
+ * The triggers a request asks for, or undefined when it does not touch them.
+ * `triggers` is the list itself. The single `trigger_*` fields describe one
+ * trigger and replace the list; when the automation already has exactly one
+ * trigger of that kind its other settings (an event filter) are kept.
+ */
+export function triggersFromBody(body: TriggerBody, existing?: WithTriggers): TriggerConfig[] | undefined {
+  if (body.triggers !== undefined) return cleanTriggers(body.triggers as TriggerConfig[])
+
+  const touched = ["trigger_type", "trigger_event", "trigger_cron", "trigger_timezone"].some(
+    (key) => (body as Record<string, unknown>)[key] !== undefined
+  )
+  if (!touched) return undefined
+
+  const before = existing ? triggersOf(existing) : []
+  const base = existing ? columnsFor(before) : { trigger_type: "manual", trigger_event: null, trigger_cron: null, trigger_timezone: null }
+  const merged = {
+    trigger_type: body.trigger_type ?? base.trigger_type,
+    trigger_event: body.trigger_event === undefined ? base.trigger_event : body.trigger_event,
+    trigger_cron: body.trigger_cron === undefined ? base.trigger_cron : body.trigger_cron,
+    trigger_timezone: body.trigger_timezone === undefined ? base.trigger_timezone : body.trigger_timezone,
+  }
+  const [next] = triggerFromColumns(merged)
+  if (!next) return []
+  const same = before.length === 1 && before[0].type === next.type ? before[0] : undefined
+  return cleanTriggers([same ? { ...same, ...next, id: same.id, ...(next.type === "event" && same.type === "event" && same.filter ? { filter: same.filter } : {}) } as TriggerConfig : next])
+}

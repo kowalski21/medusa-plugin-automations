@@ -67,6 +67,8 @@ export type AutomationTriggerParent = {
 }
 
 export type AutomationTrigger = {
+  /** Which of the automation's triggers started this run. */
+  trigger_id?: string
   /** `automation` means another automation started this one with a Run automation node. */
   type: AutomationTriggerType | "automation"
   /** The event name for event triggers. For cron triggers: data is `{ scheduled_for, cron, timezone }`. */

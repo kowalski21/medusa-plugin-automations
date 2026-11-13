@@ -4,12 +4,12 @@ import {
 } from "@medusajs/framework/http"
 import AutomationModuleService from "../../../modules/automation/service"
 import { activateDurableVersion } from "../../../durable"
-import { scheduleFor } from "../../../scheduling/cron"
+import { scheduleTriggers } from "../../../scheduling/cron"
+import { columnsFor } from "../../../triggers"
 import {
   AUTOMATION_MODULE,
   AutomationExecutionMode,
   AutomationGraph,
-  AutomationTriggerType,
 } from "../../../types"
 import {
   DEFAULT_GRAPH,
@@ -18,6 +18,7 @@ import {
   generateWebhookToken,
   parseFilters,
   parsePagination,
+  triggersFromBody,
 } from "./helpers"
 import { AdminCreateAutomationType } from "./validators"
 
@@ -81,39 +82,25 @@ export const POST = async (
   const body = req.validatedBody
 
   const graph: AutomationGraph = body.graph ?? DEFAULT_GRAPH
-  const triggerType: AutomationTriggerType = body.trigger_type ?? "manual"
+  const triggers = triggersFromBody(body) ?? []
 
   const mode: AutomationExecutionMode = body.execution_mode ?? "simple"
 
-  assertValidAutomation({
-    graph,
-    trigger_type: triggerType,
-    trigger_event: body.trigger_event,
-    trigger_cron: body.trigger_cron,
-    trigger_timezone: body.trigger_timezone,
-    execution_mode: mode,
-  })
+  assertValidAutomation({ graph, triggers, execution_mode: mode })
 
   await assertValidErrorHandler(service, body.error_automation_id)
 
-  const isCron = triggerType === "cron"
   const active = body.is_active ?? false
+  const scheduled = scheduleTriggers(triggers, active)
 
   const automation = await service.createAutomations({
     name: body.name,
     description: body.description ?? null,
     is_active: active,
-    trigger_type: triggerType,
-    trigger_event: body.trigger_event ?? null,
+    ...columnsFor(triggers),
+    triggers: scheduled.triggers as unknown as Record<string, unknown>,
     error_automation_id: body.error_automation_id ?? null,
-    trigger_cron: isCron ? body.trigger_cron!.trim() : null,
-    trigger_timezone: isCron ? body.trigger_timezone ?? null : null,
-    next_run_at: scheduleFor({
-      is_active: active,
-      trigger_type: triggerType,
-      trigger_cron: body.trigger_cron,
-      trigger_timezone: body.trigger_timezone,
-    }),
+    next_run_at: scheduled.next_run_at,
     execution_mode: mode,
     version: 1,
     webhook_token: generateWebhookToken(),

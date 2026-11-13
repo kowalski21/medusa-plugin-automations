@@ -5,6 +5,7 @@ import AutomationVersion from "./models/automation-version"
 import AutomationWorkflowOverride from "./models/workflow-override"
 import { stopOverrideRefresh } from "../../discovery/overrides"
 import { stopSync } from "../../durable/sync"
+import { triggersOf, type EventTrigger } from "../../triggers"
 
 const EVENT_TRIGGER_CACHE_TTL_MS = 15_000
 const MAX_EVENT_RUNS_PER_MINUTE = 60
@@ -26,42 +27,45 @@ class AutomationModuleService extends MedusaService({
 
   private eventTriggers_?: {
     expiresAt: number
-    byEvent: Map<string, string[]>
+    byEvent: Map<string, { automation_id: string; trigger: EventTrigger }[]>
   }
 
   /**
-   * Ids of the active automations triggered by `eventName`.
+   * The event triggers of the active automations that listen for `eventName`,
+   * in the order they are configured.
    *
    * The wildcard subscriber calls this for every event the application
    * emits, so the lookup table is cached briefly. A newly activated
    * automation can therefore take up to 15 seconds to start reacting.
    */
-  async listAutomationIdsForEvent(eventName: string): Promise<string[]> {
+  async listEventTriggers(eventName: string): Promise<{ automation_id: string; trigger: EventTrigger }[]> {
     const now = Date.now()
 
     if (!this.eventTriggers_ || this.eventTriggers_.expiresAt <= now) {
       const automations = await this.listAutomations(
-        { is_active: true, trigger_type: "event" },
-        { select: ["id", "trigger_event"], take: null }
+        { is_active: true },
+        { select: ["id", "triggers", "trigger_type", "trigger_event"], take: null }
       )
 
-      const byEvent = new Map<string, string[]>()
+      const byEvent = new Map<string, { automation_id: string; trigger: EventTrigger }[]>()
       for (const automation of automations) {
-        if (!automation.trigger_event) {
-          continue
+        for (const trigger of triggersOf(automation as any)) {
+          if (trigger.type !== "event" || !trigger.event) continue
+          const entries = byEvent.get(trigger.event) ?? []
+          entries.push({ automation_id: automation.id, trigger })
+          byEvent.set(trigger.event, entries)
         }
-        const ids = byEvent.get(automation.trigger_event) ?? []
-        ids.push(automation.id)
-        byEvent.set(automation.trigger_event, ids)
       }
 
-      this.eventTriggers_ = {
-        expiresAt: now + EVENT_TRIGGER_CACHE_TTL_MS,
-        byEvent,
-      }
+      this.eventTriggers_ = { expiresAt: now + EVENT_TRIGGER_CACHE_TTL_MS, byEvent }
     }
 
     return this.eventTriggers_.byEvent.get(eventName) ?? []
+  }
+
+  /** Ids of the active automations triggered by `eventName`. */
+  async listAutomationIdsForEvent(eventName: string): Promise<string[]> {
+    return [...new Set((await this.listEventTriggers(eventName)).map((e) => e.automation_id))]
   }
 
   /**

@@ -16,6 +16,7 @@ import {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
+import { describeTriggers, triggersOf } from "../../../triggers"
 import { CreateAutomation } from "../../components/create-automation"
 import { ImportAutomation, TemplatePicker } from "../../components/import-automation"
 import { sdk } from "../../lib/sdk"
@@ -51,7 +52,9 @@ const ALL = "all"
 const IN_PROGRESS = "in_progress"
 
 const describeTrigger = (automation: Automation) =>
-  automation.trigger_type === "event"
+  triggersOf(automation).length > 1
+    ? describeTriggers(automation)
+    : automation.trigger_type === "event"
     ? automation.trigger_event ?? "event"
     : automation.trigger_type === "cron"
       ? `cron ${automation.trigger_cron ?? ""}`

@@ -15,6 +15,7 @@ import {
 } from "@medusajs/icons"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import type { ReactNode } from "react"
+import { describeTriggers, triggersOf } from "../../../triggers"
 import type { AutomationNode } from "../../../types"
 import type { NodeState } from "../../lib/run-status"
 import { NODE_HEIGHT, NODE_WIDTH } from "../../lib/layout"
@@ -163,7 +164,10 @@ export function describeTrigger(automation: {
   trigger_event: string | null
   trigger_cron: string | null
   trigger_timezone: string | null
+  triggers?: unknown
 }): string {
+  const list = triggersOf(automation)
+  if (list.length > 1) return trim(describeTriggers(automation), 40)
   switch (automation.trigger_type) {
     case "cron":
       return trim(`${automation.trigger_cron ?? ""} ${automation.trigger_timezone ?? "UTC"}`.trim(), 40)

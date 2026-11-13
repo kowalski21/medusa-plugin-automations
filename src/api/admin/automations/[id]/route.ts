@@ -8,10 +8,10 @@ import {
   AUTOMATION_MODULE,
   AutomationExecutionMode,
   AutomationGraph,
-  AutomationTriggerType,
 } from "../../../../types"
-import { assertValidAutomation, assertValidErrorHandler } from "../helpers"
-import { scheduleFor } from "../../../../scheduling/cron"
+import { assertValidAutomation, assertValidErrorHandler, triggersFromBody } from "../helpers"
+import { scheduleTriggers } from "../../../../scheduling/cron"
+import { columnsFor, triggersOf } from "../../../../triggers"
 import { AdminUpdateAutomationType } from "../validators"
 
 const canonicalJson = (value: unknown): string =>
@@ -47,52 +47,31 @@ export const POST = async (
     existing.execution_mode) as AutomationExecutionMode
   const nextGraph = (body.graph ?? existing.graph) as unknown as AutomationGraph
 
-  const nextTriggerType = (body.trigger_type ??
-    existing.trigger_type) as AutomationTriggerType
-  const nextCron =
-    body.trigger_cron === undefined ? existing.trigger_cron : body.trigger_cron
-  const nextTimezone =
-    body.trigger_timezone === undefined ? existing.trigger_timezone : body.trigger_timezone
   const nextActive = body.is_active ?? existing.is_active
+  const existingTriggers = triggersOf(existing as any)
+  const requested = triggersFromBody(body, existing as any)
+  const nextTriggers = requested ?? existingTriggers
 
   // validate the automation as it will be after the update
-  assertValidAutomation({
-    trigger_cron: nextCron,
-    trigger_timezone: nextTimezone,
-    graph: nextGraph,
-    execution_mode: nextMode,
-    trigger_type: (body.trigger_type ??
-      existing.trigger_type) as AutomationTriggerType,
-    trigger_event:
-      body.trigger_event === undefined
-        ? existing.trigger_event
-        : body.trigger_event,
-  })
+  assertValidAutomation({ graph: nextGraph, triggers: nextTriggers, execution_mode: nextMode })
 
   await assertValidErrorHandler(service, body.error_automation_id, existing.id)
 
   // Fields missing from the request are left out entirely: passing them as
-  // `undefined` makes the ORM reject the update.
+  // `undefined` makes the ORM reject the update. The trigger fields are worked
+  // out below, from the whole list.
+  const TRIGGER_FIELDS = ["triggers", "trigger_type", "trigger_event", "trigger_cron", "trigger_timezone"]
   const changes = Object.fromEntries(
-    Object.entries(body).filter(([, value]) => value !== undefined)
+    Object.entries(body).filter(([key, value]) => value !== undefined && !TRIGGER_FIELDS.includes(key))
   )
 
-  // The schedule is recalculated when anything it depends on changes; otherwise
-  // the stored next time stands, so saving a graph edit never skips or repeats a tick.
-  const scheduleChanged =
-    nextTriggerType !== existing.trigger_type ||
-    nextCron !== existing.trigger_cron ||
-    (nextTimezone ?? null) !== (existing.trigger_timezone ?? null) ||
-    nextActive !== existing.is_active
-  const nextRunAt = scheduleChanged
-    ? scheduleFor({
-        is_active: nextActive,
-        trigger_type: nextTriggerType,
-        trigger_cron: nextCron,
-        trigger_timezone: nextTimezone,
-      })
-    : existing.next_run_at
-  const isCron = nextTriggerType === "cron"
+  // The schedules are recalculated when the triggers or the active state change; otherwise
+  // the stored times stand, so saving a graph edit never skips or repeats a tick. A cron
+  // trigger that keeps its schedule keeps its time even when others change.
+  const triggersChanged = requested !== undefined || nextActive !== existing.is_active
+  const scheduled = triggersChanged
+    ? scheduleTriggers(nextTriggers, nextActive, existingTriggers)
+    : { triggers: existingTriggers, next_run_at: existing.next_run_at }
 
   // A new graph or mode is saved as a new version. Durable versions are
   // compiled on every process first, so the switch cannot strand a run.
@@ -128,9 +107,10 @@ export const POST = async (
   const automation = await service.updateAutomations({
     id: existing.id,
     ...changes,
-    trigger_cron: isCron ? nextCron?.trim() ?? null : null,
-    trigger_timezone: isCron ? nextTimezone ?? null : null,
-    next_run_at: nextRunAt,
+    ...(triggersChanged
+      ? { ...columnsFor(scheduled.triggers), triggers: scheduled.triggers as unknown as Record<string, unknown> }
+      : {}),
+    next_run_at: scheduled.next_run_at,
     version,
   })
 

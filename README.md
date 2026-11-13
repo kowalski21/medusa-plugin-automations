@@ -256,6 +256,68 @@ is `webhook`.
   returns its next five times. Run `medusa db:migrate` after upgrading: the
   automation table gains `trigger_cron`, `trigger_timezone` and `next_run_at`.
 
+### Several triggers on one automation
+
+An automation can start in several ways at once, such as on an event and on a
+schedule. `triggers` is the list, set with `POST /admin/automations` or
+`POST /admin/automations/:id`:
+
+```json
+{ "triggers": [
+  { "type": "event", "event": "order.placed", "filter": "$json.total > 100" },
+  { "type": "cron", "cron": "0 9 * * 1-5", "timezone": "Europe/Berlin" },
+  { "type": "webhook" }
+] }
+```
+
+- Types are `event`, `cron` and `webhook`. Up to 12 triggers, and one webhook
+  (an automation has one webhook URL). Running it by hand always works and is
+  not a trigger: an empty list means manual only.
+- Each trigger has an `id`, made for you when left out. A run says which trigger
+  started it in `trigger.trigger_id`.
+- Each schedule has its own `next_run_at` in the list; the automation's
+  `next_run_at` is the earliest. A schedule that is not edited keeps its time
+  when you save other changes.
+- The `trigger_type`, `trigger_event`, `trigger_cron` and `trigger_timezone`
+  fields still work. On a request they describe a single trigger and replace the
+  list (an event filter already on a lone event trigger is kept). On a response
+  they show the first trigger, which is also what the list filter `trigger_type`
+  matches. An event that matches several event triggers of one automation starts
+  it once, on the first whose filter passes.
+- Run `medusa db:migrate`: the table gains `triggers`, filled from the old
+  columns.
+
+### Event filters
+
+An event trigger can have a `filter`: an expression that decides whether the
+event starts a run. `$json` is the event's data, `$trigger.name` its name, and
+`$vars` is not available. `$json.total > 100`, `{{ $json.total > 100 }}` and
+`={{ $json.total > 100 }}` are the same. A false result ignores the event: no
+run is made and nothing is logged. A filter that fails to evaluate (it reads a
+field that is not there in a way that throws) starts nothing and logs a
+warning. The syntax is checked when you save. In the admin, **Try the filter on
+sample data** evaluates it with the same interpreter the server uses.
+
+### The test webhook URL
+
+A webhook trigger has two URLs: `POST /hooks/automations/<token>` runs the
+automation (active only), and `POST /hooks/automations-test/<token>`, which does
+nothing until you listen for a call:
+
+- `POST /admin/automations/:id/webhook-test` starts listening for two minutes
+  (and forgets an earlier capture), `GET` says whether it is listening and returns
+  the captured call, and `DELETE` stops it.
+- The first call to the test URL is **captured, not run**: `{ body, query,
+  received_at }` (headers are not kept), and the URL goes quiet again. It works
+  whether or not the automation is active. A call that arrives while nothing is
+  listening gets a 404.
+- In the admin (Trigger, Webhook) the payload appears as soon as it arrives. **Use
+  as sample data** saves it as the automation's sample trigger data
+  (`metadata.trigger_sample`): the Test run box and the expression suggestions use
+  it until a real run exists. **Run with this** starts a test run with it.
+- Listening is kept in the cache module, so with several servers a shared cache
+  (Redis) is needed for the call to find the listener.
+
 ### Run retention
 
 Runs pile up, so a nightly job (03:17) deletes finished runs (`success` or

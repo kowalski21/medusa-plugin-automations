@@ -16,6 +16,12 @@ const Automation = model
     trigger_timezone: model.text().nullable(),
     /** When the schedule fires next. Null unless the automation is active and on a cron trigger. */
     next_run_at: model.dateTime().nullable(),
+    /**
+     * Every way this automation starts, as `TriggerConfig[]` (see `src/triggers.ts`).
+     * The four `trigger_*` columns above mirror the first one. Null on rows
+     * saved before triggers were a list: those are read from the columns.
+     */
+    triggers: model.json().nullable(),
     /** Another automation to run when a run of this one fails. */
     error_automation_id: model.text().nullable(),
     /** Secret path segment of the automation's webhook URL. */

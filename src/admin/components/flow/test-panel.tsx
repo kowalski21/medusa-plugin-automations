@@ -6,14 +6,16 @@ type Props = {
   automation: Automation
   /** The newest run, whose trigger data is offered as a starting point. */
   lastRun?: AutomationRun
+  /** Trigger data kept from a captured webhook call; offered before the latest run's. */
+  sample?: unknown
   onStarted: (run: AutomationRun) => void
 }
 
 const pretty = (value: unknown) => JSON.stringify(value ?? {}, null, 2)
 
 /** Runs the saved automation with trigger data typed in here. */
-export function TestRunPanel({ automation, lastRun, onStarted }: Props) {
-  const [text, setText] = useState(() => pretty(lastRun?.trigger?.data))
+export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) {
+  const [text, setText] = useState(() => pretty(sample ?? lastRun?.trigger?.data))
   const [parseError, setParseError] = useState<string | null>(null)
   const run = useRunAutomation(automation.id)
 
@@ -53,7 +55,7 @@ export function TestRunPanel({ automation, lastRun, onStarted }: Props) {
         />
         <Text size="xsmall" className="text-ui-fg-muted">
           This is <code>$trigger.data</code>, and the first node's <code>$json</code>.
-          {lastRun ? " Filled in from the latest run." : ""}
+          {sample !== undefined ? " Filled in from the sample you captured." : lastRun ? " Filled in from the latest run." : ""}
         </Text>
       </div>
 

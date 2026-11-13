@@ -15,6 +15,7 @@ import { TriggerSettings } from "../../../components/trigger-settings"
 import { VersionPanel } from "../../../components/flow/version-panel"
 import {
   savedLayout,
+  triggerSample,
   useAutomation,
   useAutomationRuns,
   useAutomationVersion,
@@ -515,6 +516,9 @@ const AutomationPage = () => {
 
   const shown = draft ? { ...a, graph: draft } : versionGraph ? { ...a, graph: versionGraph } : a
   const selectedNode = draft?.nodes.find((n) => n.id === selectedId)
+  // a captured webhook payload stands in for a run until there is one: real values in the suggestions
+  const sample = triggerSample(a)
+  const sampleRun = sample ? { trigger: { type: a.trigger_type, data: sample.data }, node_runs: { items: [] } } : undefined
 
   return (
     <Container className="divide-y p-0">
@@ -691,7 +695,7 @@ const AutomationPage = () => {
                 key={selectedNode.id}
                 node={selectedNode}
                 graph={draft!}
-                run={run}
+                run={run ?? sampleRun}
                 variables={a.variables}
                 nodeInfo={nodeInfo}
                 durable={a.execution_mode === "durable"}
@@ -747,6 +751,7 @@ const AutomationPage = () => {
             <TestRunPanel
               automation={a}
               lastRun={runList[0]}
+              sample={sample?.data}
               onStarted={(started) => {
                 setChoice(started.id)
                 setSelectedId(null)

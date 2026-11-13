@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import AutomationModuleService from "../modules/automation/service"
 import { AUTOMATION_MODULE } from "../types"
 import { startAutomationRun } from "../durable"
+import { eventFilterVerdict } from "../triggers-runtime"
 
 /**
  * Receives every event the application emits and starts the active
@@ -13,15 +14,31 @@ export default async function automationEventTrigger({
   container,
 }: SubscriberArgs<unknown>) {
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
-  const automationIds = await service.listAutomationIdsForEvent(event.name)
+  const entries = await service.listEventTriggers(event.name)
 
-  if (!automationIds.length) {
+  if (!entries.length) {
     return
   }
 
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
 
-  for (const automationId of automationIds) {
+  // an automation starts once per event, on the first of its triggers that matches
+  const started = new Set<string>()
+
+  for (const { automation_id: automationId, trigger } of entries) {
+    if (started.has(automationId)) continue
+
+    if (trigger.filter?.trim()) {
+      const verdict = eventFilterVerdict(trigger.filter, { name: event.name, data: event.data, automationId })
+      if (verdict.error) {
+        logger.warn(
+          `Automation ${automationId} was not started for event ${event.name}: its event filter failed (${verdict.error})`
+        )
+      }
+      if (!verdict.pass) continue
+    }
+    started.add(automationId)
+
     if (!service.allowEventRun(automationId)) {
       logger.warn(
         `Automation ${automationId} was not started for event ${event.name}: it has hit its limit of event-triggered runs per minute`
@@ -33,7 +50,7 @@ export default async function automationEventTrigger({
       await startAutomationRun({
         container,
         automationId,
-        trigger: { type: "event", name: event.name, data: event.data },
+        trigger: { type: "event", name: event.name, data: event.data, trigger_id: trigger.id },
       })
     } catch (error) {
       logger.error(

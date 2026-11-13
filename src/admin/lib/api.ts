@@ -6,6 +6,7 @@ import type {
   AutomationTrigger,
   NodeRun,
 } from "../../types"
+import type { TriggerConfig } from "../../triggers"
 import { sdk } from "./sdk"
 
 export type Automation = {
@@ -17,6 +18,10 @@ export type Automation = {
   trigger_event: string | null
   trigger_cron: string | null
   trigger_timezone: string | null
+  /** Every way it starts; null on a row saved before triggers were a list (read it with `triggersOf`). */
+  triggers?: TriggerConfig[] | null
+  /** The secret of its webhook URL. */
+  webhook_token?: string
   /** Another automation that runs when a run of this one fails. */
   error_automation_id: string | null
   /** When a cron automation fires next; null when it is inactive or not on a schedule. */
@@ -374,3 +379,47 @@ export const useAutomationRun = (id: string, runId: string | undefined) =>
     retry: false,
     queryFn: () => sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/runs/${runId}`),
   })
+
+export type CapturedCall = { body: unknown; query: Record<string, unknown>; received_at: string }
+
+export type WebhookTestStatus = {
+  listening: boolean
+  expires_at: string | null
+  captured: CapturedCall | null
+}
+
+/** What the test webhook URL is doing; checked every 1.5 s while it listens. */
+export const useWebhookTest = (automationId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["automation-webhook-test", automationId],
+    enabled,
+    queryFn: () => sdk.client.fetch<WebhookTestStatus>(`/admin/automations/${automationId}/webhook-test`),
+    refetchInterval: (query) => (query.state.data?.listening ? 1500 : false),
+  })
+
+/** Starts listening for one test call, or stops listening (and forgets the capture). */
+export const useWebhookTestControl = (automationId: string) => {
+  const client = useQueryClient()
+  const set = (status: WebhookTestStatus) => client.setQueryData(["automation-webhook-test", automationId], status)
+  return {
+    listen: useMutation({
+      mutationFn: () => sdk.client.fetch<WebhookTestStatus>(`/admin/automations/${automationId}/webhook-test`, { method: "POST", body: {} }),
+      onSuccess: set,
+    }),
+    stop: useMutation({
+      mutationFn: () => sdk.client.fetch<WebhookTestStatus>(`/admin/automations/${automationId}/webhook-test`, { method: "DELETE" }),
+      onSuccess: set,
+    }),
+  }
+}
+
+/** The payload kept as sample trigger data (`metadata.trigger_sample`), if there is one. */
+export const triggerSample = (automation: Pick<Automation, "metadata">): { data: unknown; captured_at: string } | null => {
+  const sample = automation.metadata?.trigger_sample as { data?: unknown; captured_at?: string } | undefined
+  return sample && "data" in sample ? { data: sample.data, captured_at: sample.captured_at ?? "" } : null
+}
+
+export const backendOrigin = () => {
+  const url = typeof __BACKEND_URL__ === "string" ? __BACKEND_URL__ : ""
+  return (url && url !== "/" ? url : window.location.origin).replace(/\/+$/, "")
+}

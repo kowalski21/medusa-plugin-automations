@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { startAutomationRun } from "../durable"
 import AutomationModuleService from "../modules/automation/service"
 import { AUTOMATION_MODULE } from "../types"
+import { TriggerConfig, triggersOf } from "../triggers"
 import { nextCronRun } from "./cron"
 
 /** A tick missed by longer than this (the server was down) is skipped, not run late. */
@@ -46,43 +47,67 @@ export async function fireDueCrons(
     const starts: Promise<boolean>[] = []
 
     for (const automation of due) {
-      const scheduledFor = automation.next_run_at as Date
-      const following = automation.trigger_cron
-        ? nextCronRun(automation.trigger_cron, automation.trigger_timezone, now)
-        : null
+      // each cron trigger has its own time; the automation's is the earliest of them
+      const triggers = triggersOf(automation as any)
+      const updated: TriggerConfig[] = []
+      const starting: (() => Promise<boolean>)[] = []
+      let earliest: Date | null = null
 
-      await service.updateAutomations({ id: automation.id, next_run_at: following })
+      for (const trigger of triggers) {
+        if (trigger.type !== "cron" || !trigger.next_run_at || new Date(trigger.next_run_at) > now) {
+          if (trigger.type === "cron" && trigger.next_run_at) {
+            const at = new Date(trigger.next_run_at)
+            if (!earliest || at < earliest) earliest = at
+          }
+          updated.push(trigger)
+          continue
+        }
 
-      const lateBy = now.getTime() - new Date(scheduledFor).getTime()
-      if (lateBy > graceMinutes() * 60_000) {
-        logger.warn(
-          `Automation ${automation.id} skipped its ${new Date(scheduledFor).toISOString()} run: the server was not checking schedules at the time`
+        const scheduledFor = new Date(trigger.next_run_at)
+        const following = nextCronRun(trigger.cron, trigger.timezone, now)
+        if (following && (!earliest || following < earliest)) earliest = following
+        updated.push({ ...trigger, next_run_at: following ? following.toISOString() : null })
+
+        const lateBy = now.getTime() - scheduledFor.getTime()
+        if (lateBy > graceMinutes() * 60_000) {
+          logger.warn(
+            `Automation ${automation.id} skipped its ${scheduledFor.toISOString()} run: the server was not checking schedules at the time`
+          )
+          continue
+        }
+
+        starting.push(() =>
+          startAutomationRun({
+            container,
+            automationId: automation.id,
+            trigger: {
+              type: "cron",
+              trigger_id: trigger.id,
+              data: {
+                scheduled_for: scheduledFor.toISOString(),
+                cron: trigger.cron,
+                timezone: trigger.timezone ?? "UTC",
+              },
+            },
+          }).then(
+            () => true,
+            (error) => {
+              logger.error(
+                `Automation ${automation.id} could not be started by its schedule: ${(error as Error).message}`
+              )
+              return false
+            }
+          )
         )
-        continue
       }
 
-      starts.push(
-        startAutomationRun({
-          container,
-          automationId: automation.id,
-          trigger: {
-            type: "cron",
-            data: {
-              scheduled_for: new Date(scheduledFor).toISOString(),
-              cron: automation.trigger_cron,
-              timezone: automation.trigger_timezone ?? "UTC",
-            },
-          },
-        }).then(
-          () => true,
-          (error) => {
-            logger.error(
-              `Automation ${automation.id} could not be started by its schedule: ${(error as Error).message}`
-            )
-            return false
-          }
-        )
-      )
+      // saved before the runs get going, so a slow or failing run never fires twice
+      await service.updateAutomations({
+        id: automation.id,
+        triggers: updated as unknown as Record<string, unknown>,
+        next_run_at: earliest,
+      })
+      for (const start of starting) starts.push(start())
     }
 
     const results = await Promise.all(starts)

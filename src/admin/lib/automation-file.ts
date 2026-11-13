@@ -1,4 +1,5 @@
 import type { AutomationGraph } from "../../types"
+import type { TriggerConfig } from "../../triggers"
 import { TRIGGER_TYPE } from "./graph-edit"
 import { cleanNotes, type Note } from "./notes"
 
@@ -16,6 +17,8 @@ export type AutomationFile = {
   trigger_event?: string | null
   trigger_cron?: string | null
   trigger_timezone?: string | null
+  /** Every trigger; the `trigger_*` fields above describe the first. */
+  triggers?: TriggerConfig[]
   execution_mode: "simple" | "durable"
   variables?: Record<string, unknown> | null
   graph: AutomationGraph
@@ -30,6 +33,7 @@ type Source = {
   trigger_event?: string | null
   trigger_cron?: string | null
   trigger_timezone?: string | null
+  triggers?: unknown
   execution_mode: string
   variables?: Record<string, unknown> | null
   graph: AutomationGraph
@@ -50,6 +54,7 @@ export function toFile(automation: Source, layout?: Record<string, Point>, notes
     ...(automation.trigger_event ? { trigger_event: automation.trigger_event } : {}),
     ...(automation.trigger_cron ? { trigger_cron: automation.trigger_cron } : {}),
     ...(automation.trigger_timezone ? { trigger_timezone: automation.trigger_timezone } : {}),
+    ...(Array.isArray(automation.triggers) && automation.triggers.length > 1 ? { triggers: exportTriggers(automation.triggers as TriggerConfig[]) } : {}),
     execution_mode: automation.execution_mode as AutomationFile["execution_mode"],
     ...(automation.variables && Object.keys(automation.variables).length ? { variables: automation.variables } : {}),
     graph: structuredClone(automation.graph),
@@ -57,6 +62,10 @@ export function toFile(automation: Source, layout?: Record<string, Point>, notes
     ...(notes?.length ? { notes } : {}),
   }
 }
+
+/** Several triggers travel in the file; each keeps its settings but loses the schedule's next time. */
+const exportTriggers = (triggers: TriggerConfig[]): TriggerConfig[] =>
+  triggers.map((t) => (t.type === "cron" ? { id: t.id, type: "cron", cron: t.cron, timezone: t.timezone ?? null } : t))
 
 const TRIGGERS = ["manual", "event", "webhook", "cron"]
 const MODES = ["simple", "durable"]
@@ -94,6 +103,7 @@ export function parseFile(text: string): { file: AutomationFile } | { error: str
       trigger_cron: typeof raw.trigger_cron === "string" ? raw.trigger_cron : null,
       trigger_timezone: typeof raw.trigger_timezone === "string" ? raw.trigger_timezone : null,
       execution_mode: raw.execution_mode,
+      triggers: Array.isArray(raw.triggers) ? raw.triggers.filter((t: any) => t && ["event", "cron", "webhook"].includes(t.type)) : undefined,
       variables: raw.variables && typeof raw.variables === "object" && !Array.isArray(raw.variables) ? raw.variables : null,
       graph: { nodes: graph.nodes, connections: graph.connections },
       layout: raw.layout && typeof raw.layout === "object" ? raw.layout : undefined,
@@ -112,6 +122,7 @@ export function toCreateBody(file: AutomationFile, name = file.name) {
     description: file.description ?? undefined,
     is_active: false,
     trigger_type: file.trigger_type,
+    ...(file.triggers?.length ? { triggers: file.triggers } : {}),
     trigger_event: file.trigger_type === "event" ? file.trigger_event ?? undefined : undefined,
     trigger_cron: file.trigger_type === "cron" ? file.trigger_cron ?? undefined : undefined,
     trigger_timezone: file.trigger_type === "cron" ? file.trigger_timezone ?? undefined : undefined,

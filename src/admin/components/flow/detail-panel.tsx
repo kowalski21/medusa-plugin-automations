@@ -1,3 +1,4 @@
+import { triggersOf } from "../../../triggers"
 import { Badge, Heading, StatusBadge, Switch, Text } from "@medusajs/ui"
 import type { NodeRun } from "../../../types"
 import type { Automation, AutomationRun, NodeTypeInfo, WorkflowInfo } from "../../lib/api"
@@ -160,17 +161,26 @@ export function RunSummary({ automation, run, switching, onSwitchMode }: RunProp
       </div>
 
       <Section title="Trigger">
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <Badge size="2xsmall">{automation.trigger_type}</Badge>
-          {automation.trigger_event && <Badge size="2xsmall">{automation.trigger_event}</Badge>}
-          {automation.trigger_cron && <Badge size="2xsmall">{automation.trigger_cron} · {automation.trigger_timezone ?? "UTC"}</Badge>}
-        </div>
-        {automation.trigger_type === "cron" && (
-          <Text size="xsmall" className="text-ui-fg-subtle">
-            {automation.next_run_at
-              ? `Next run ${new Date(automation.next_run_at).toLocaleString()}`
-              : "Not scheduled: activate it to start the schedule"}
-          </Text>
+        {triggersOf(automation).length === 0 ? (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><Badge size="2xsmall">manual</Badge></div>
+        ) : (
+          triggersOf(automation).map((trigger) => (
+            <div key={trigger.id} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <Badge size="2xsmall">{trigger.type}</Badge>
+                {trigger.type === "event" && <Badge size="2xsmall">{trigger.event}</Badge>}
+                {trigger.type === "event" && trigger.filter && <Badge size="2xsmall">only when {trigger.filter}</Badge>}
+                {trigger.type === "cron" && <Badge size="2xsmall">{trigger.cron} · {trigger.timezone ?? "UTC"}</Badge>}
+              </div>
+              {trigger.type === "cron" && (
+                <Text size="xsmall" className="text-ui-fg-subtle">
+                  {trigger.next_run_at
+                    ? `Next run ${new Date(trigger.next_run_at).toLocaleString()}`
+                    : "Not scheduled: activate it to start the schedule"}
+                </Text>
+              )}
+            </div>
+          ))
         )}
       </Section>
 

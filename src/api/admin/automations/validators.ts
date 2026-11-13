@@ -29,6 +29,22 @@ const AutomationGraph = z.object({
   connections: z.array(AutomationConnection).max(1000),
 })
 
+const TriggerConfig = z.discriminatedUnion("type", [
+  z.object({
+    id: z.string().min(1).max(64).optional(),
+    type: z.literal("event"),
+    event: z.string().min(1),
+    filter: z.string().max(2000).nullish(),
+  }),
+  z.object({
+    id: z.string().min(1).max(64).optional(),
+    type: z.literal("cron"),
+    cron: z.string().min(1),
+    timezone: z.string().nullish(),
+  }),
+  z.object({ id: z.string().min(1).max(64).optional(), type: z.literal("webhook") }),
+])
+
 const TriggerType = z.enum(["manual", "event", "webhook", "cron"])
 const ExecutionMode = z.enum(["simple", "durable"])
 
@@ -39,6 +55,8 @@ export const AdminCreateAutomation = z.object({
   is_active: z.boolean().optional(),
   trigger_type: TriggerType.optional(),
   execution_mode: ExecutionMode.optional(),
+  /** Every way the automation starts. The `trigger_*` fields below describe a single one. */
+  triggers: z.array(TriggerConfig).max(12).optional(),
   trigger_event: z.string().min(1).nullish(),
   trigger_cron: z.string().min(1).nullish(),
   error_automation_id: z.string().min(1).nullish(),
