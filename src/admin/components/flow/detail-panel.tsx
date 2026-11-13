@@ -3,6 +3,7 @@ import { Badge, Heading, StatusBadge, Switch, Text } from "@medusajs/ui"
 import type { NodeRun } from "../../../types"
 import type { Automation, AutomationRun, NodeTypeInfo, WorkflowInfo } from "../../lib/api"
 import { duration, type NodeState } from "../../lib/run-status"
+import { ApprovalForm } from "../approval-form"
 import { Countdown } from "./countdown"
 import { JsonView } from "./json-view"
 
@@ -65,10 +66,12 @@ type NodeProps = {
   workflowInfo: Map<string, WorkflowInfo>
   /** When the run's wait node resumes it, while the run is waiting. */
   waitingUntil?: string | null
+  /** The selected run, so a waiting approval can be decided here. */
+  runId?: string
 }
 
 /** Everything about one node: its settings and, for the selected run, what happened. */
-export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workflowInfo, waitingUntil }: NodeProps) {
+export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workflowInfo, waitingUntil, runId }: NodeProps) {
   const node = automation.graph.nodes.find((n) => n.id === nodeId)
   if (!node) {
     return null
@@ -113,6 +116,12 @@ export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workf
               {nodeRun.error}
             </Text>
           )}
+        </Section>
+      )}
+
+      {state === "waiting" && nodeRun?.pending?.kind === "approval" && runId && (
+        <Section title="Needs a decision">
+          <ApprovalForm automationId={automation.id} runId={runId} title={nodeRun.pending.title} message={nodeRun.pending.message} />
         </Section>
       )}
 

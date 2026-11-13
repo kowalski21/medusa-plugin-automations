@@ -42,7 +42,11 @@ const TriggerConfig = z.discriminatedUnion("type", [
     cron: z.string().min(1),
     timezone: z.string().nullish(),
   }),
-  z.object({ id: z.string().min(1).max(64).optional(), type: z.literal("webhook") }),
+  z.object({
+    id: z.string().min(1).max(64).optional(),
+    type: z.literal("webhook"),
+    respond: z.enum(["immediately", "from_node"]).optional(),
+  }),
 ])
 
 const TriggerType = z.enum(["manual", "event", "webhook", "cron"])
@@ -83,4 +87,10 @@ export const AdminRunNode = z.object({
   parameters: z.record(z.string(), z.unknown()).optional(),
   /** Overrides where the input would come from. */
   input: z.unknown().optional(),
+})
+
+export type AdminDecideApprovalType = z.infer<typeof AdminDecideApproval>
+export const AdminDecideApproval = z.object({
+  decision: z.enum(["approved", "rejected"]),
+  comment: z.string().max(2000).nullish(),
 })

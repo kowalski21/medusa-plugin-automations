@@ -366,6 +366,16 @@ retries this node starts the other automation again.
 | `query` | `entity`, `fields`, `filters`, `order`, `limit` (1-1000, default 50), `offset` | `{ data, count }` read with Medusa's Query, for example `entity: "customer"`. It reads with the permissions of the server, so anyone who can edit automations can read any entity |
 | `emit_event` | `name`, `data` | the input, unchanged; raises a Medusa event with `data` (default: the input). Refuses to emit the event the run started on; a loop through two automations is not detected. In durable mode a retried step emits again |
 | `metadata` | `operation` (`get`/`set`), `entity` (`customer`/`order`/`product`), `id`, `values` | `{ id, entity, metadata }`. `set` merges `values` into the stored metadata through the entity's update workflow (so its events fire); a key set to `null` or empty text is removed. In durable mode a later failure restores the previous metadata |
+| `filter` | `condition` (an expression, evaluated per item with `$item` and `$index`), `keep` (`matching` or `not_matching`), `items` | the list of the items kept. The list is `items` or the node's input, which must be an array |
+| `sort` | `by` (a path such as `customer.email`, or an expression with `$item`; empty sorts the items themselves), `order` (`asc`/`desc`), `items` | a sorted copy. Numbers sort by size, text by text, missing values come last, equal items keep their order |
+| `limit` | `count`, `skip`, `from` (`start`/`end`), `items` | the first or last `count` items after skipping `skip` |
+| `aggregate` | `group_by` (path), `operations` (`[{ op, field, as }]`, op is `count`, `sum`, `avg`, `min`, `max`, `first`, `last`, `list` or `unique`), `items` | one object, or without `group_by` the object of the whole list; with `group_by` a list of `{ key, ...operations }`. Without operations it counts. `sum` and `avg` ignore values that are not numbers |
+| `split_out` | `field` (path to a list inside the input), `include` (paths of the parent to copy onto every item) | the list, so the next node can work on the items |
+| `loop` | `items`, `batch_size` (1-1000, default 1) | outputs `loop` (the current item or batch) and `done` (the list of what the loop body made). Simple mode only, see Loops |
+| `merge` | `mode` (`append`, `merge_objects`, `by_position`, `by_field`), `field`, `join` (`inner`, `left`, `outer`) | waits for every node that connects to it, then combines what they delivered. See Merge |
+| `send_email` | `to` (address, comma list or array), `template`, `data`, `subject`/`html`/`text`, `from`, `channel` (default `email`) | the input with `notification_id` added; sends through Medusa's notification module, one notification per address. It needs a notification provider for the channel in `medusa-config` and fails with a message that says so if there is none. A durable retry sends again |
+| `respond_to_webhook` | `status` (200-599, default 200), `body` (default: the input), `headers` | `{ status, headers, body }`; see Answering a webhook |
+| `approval` | `title`, `message`, `timeout_hours` (default 168, at most 2160) | durable mode only; the input with `approval` added, on output `approved`, `rejected` or `timed_out`. See Human approval |
 
 `http_request` refuses loopback, private and link-local addresses, does not
 follow redirects and reads at most 1 MB. The hostname is checked before the
@@ -382,6 +392,75 @@ rollback.
 
 `run_workflow` can run any workflow registered in the application. Anyone who
 can edit automations can therefore do anything a workflow can do.
+
+### Lists, loops and merging
+
+The data nodes (`filter`, `sort`, `limit`, `aggregate`, `split_out`) take a list
+from their `items` setting, or from the input when `items` is empty, and fail
+with a clear message when what they get is not a list. At most 100,000 items
+pass through one node. `filter` and `sort` evaluate their expression once per
+item with `$item` and `$index` (plus the usual `$json`, `$('Node')`).
+
+**Loops** (`loop`, simple mode only). Connect the loop body to the `loop`
+output and connect the last node of the body back to the Loop node. Each pass
+gives the body one item (or `batch_size` items as a list). When the list is
+used up the node continues through `done` with the list of the outputs the body
+made, in order. Notes:
+
+- Every path of the body has to come back to the Loop node. A path that ends
+  without coming back ends the run without the `done` output.
+- A run stops with a failure after 1000 node executions
+  (`AUTOMATIONS_MAX_NODE_EXECUTIONS`), which also ends a loop that cannot end.
+- A run that contains a loop or a merge cannot be retried from the failed
+  node, because they keep state. Run it again instead.
+- Durable mode forbids cycles. For a repeated section there, put it in a
+  second automation and use `run_automation` with **Run once for each item**
+  (`for_each` and `items`, at most 1000 items, `concurrency` 1-5): it runs the
+  other automation per item, stops at the first failure and gives the list of
+  the results. A durable parent that retries the node restarts every item.
+
+**Merge** (`merge`). The node waits for what every connected node delivered, in
+the order of the connections, then runs once with:
+
+- `append`: all the lists (or values) joined into one list.
+- `merge_objects`: the objects merged, a later one winning.
+- `by_position`: the first items together, then the second items, and so on.
+- `by_field`: lists joined on `field`, as `inner` (only matches), `left` (all of
+  the first list) or `outer` (everything).
+
+A branch that was not taken (the other side of an `if`) does not hold the merge
+up: when the rest of the run is over the node runs with what it has. In durable
+mode the merge runs when every branch that can reach it has finished.
+
+### Answering a webhook
+
+A webhook trigger has an **Answer to the caller** setting (`respond` in the
+trigger: `immediately`, the default, or `from_node`). With `from_node` the call
+waits for the first `respond_to_webhook` node that succeeds and answers with its
+`status`, `headers` and `body` (a text body is sent as text, anything else as
+JSON). `Set-Cookie`, `Content-Length` and the other headers that change the
+connection are dropped. The automation goes on after the node. If the run
+fails first the caller gets 500 with `{ run_id, status, error }`; if it ends
+without a respond node, `{ run_id, status }`; a durable run that has not
+answered after 30 seconds gets 202 with `{ run_id, status }`. The test webhook
+URL and the Test run button answer as before and do not wait.
+
+### Human approval
+
+The `approval` node (durable mode only) parks the run until someone decides in
+the admin, at no cost while it waits. Open **Automations → Approvals** (or the
+node of the run) to see the title and message and press **Approve** or
+**Reject** with an optional comment. The run continues through the matching
+output with the input plus `approval: { decision, approved, comment, decided_by,
+decided_at }` (`decided_by` is the admin user's id). When nobody decides within
+`timeout_hours` it continues through `timed_out` with `decision: "timed_out"`.
+Use `title` and `message` with expressions (`=Refund {{ $json.order }}`) to say
+what is being approved.
+
+- `GET /admin/automation-approvals` lists what is waiting.
+- `POST /admin/automations/:id/runs/:runId/approval` with `{ decision:
+  "approved" | "rejected", comment }` decides. It answers 400 if the run is not
+  waiting for an approval any more (already decided, or timed out).
 
 ### Custom nodes
 
@@ -598,8 +677,7 @@ So every server and worker process must have every live version compiled:
 
 ## Not built yet
 
-- Schedule (cron) triggers
-- Loops, and graph cycles in durable mode
+- Graph cycles (loops) in durable mode
 - Pruning of old durable versions
 - In the flow editor: testing unsaved changes (a test run uses the saved
   version), cancelling a running test, and editing nested fields in the

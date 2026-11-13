@@ -5,6 +5,7 @@ import {
 import { AdminUpdateWorkflowOverride } from "./admin/automation-workflows/validators"
 import {
   AdminCreateAutomation,
+  AdminDecideApproval,
   AdminRunAutomation,
   AdminRunNode,
   AdminUpdateAutomation,
@@ -36,6 +37,11 @@ export default defineMiddlewares({
       method: ["POST"],
       matcher: "/admin/automations/:id/nodes/:nodeId/run",
       middlewares: [validateAndTransformBody(AdminRunNode)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automations/:id/runs/:runId/approval",
+      middlewares: [validateAndTransformBody(AdminDecideApproval)],
     },
   ],
 })

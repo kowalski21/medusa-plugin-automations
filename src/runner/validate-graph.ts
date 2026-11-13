@@ -88,6 +88,11 @@ export function validateGraph(
         errors.push(`Node "${node.name}" (${node.type}): ${message}`)
       }
     } else {
+      if (definition.simpleOnly && mode === "durable") {
+        errors.push(
+          `Node "${node.name}" (${node.type}) needs execution_mode simple; in durable mode use Run automation with "Run once for each item"`
+        )
+      }
       if (definition.durableOnly && mode !== "durable") {
         errors.push(
           `Node "${node.name}" (${node.type}) needs execution_mode durable`

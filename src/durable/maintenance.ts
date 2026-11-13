@@ -1,11 +1,10 @@
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { StepResponse } from "@medusajs/framework/workflows-sdk"
+import { Modules } from "@medusajs/framework/utils"
 import { MedusaContainer } from "@medusajs/framework/types"
 import AutomationModuleService from "../modules/automation/service"
 import { AUTOMATION_MODULE, NodeRun } from "../types"
 import { durableWorkflowName } from "./compile"
 import { notifyRunFailed } from "../failure-handler"
-import { ensureVersionCompiled } from "./registry"
+import { resumeWaitingRun, timeoutResultFor } from "./resume"
 
 const BATCH_SIZE = 100
 
@@ -19,8 +18,6 @@ export async function resumeDueWaits(
   now = new Date()
 ): Promise<number> {
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
-  const engine = container.resolve(Modules.WORKFLOW_ENGINE)
-  const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
 
   const due = await service.listAutomationRuns(
     { status: "waiting", waiting_until: { $lte: now } },
@@ -29,68 +26,10 @@ export async function resumeDueWaits(
 
   let resumed = 0
   for (const run of due) {
-    const stepId = run.wait_step_id
-    const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
+    const items = (run.node_runs as { items?: NodeRun[] })?.items ?? []
     const waiting = items.find((item) => item.status === "waiting")
-
-    if (!stepId || !waiting || run.version === null) {
-      continue
-    }
-
-    const claim = {
-      id: run.id,
-      status: "running" as const,
-      waiting_until: null,
-      wait_step_id: null,
-      node_runs: {
-        items: items.map((item) =>
-          item === waiting
-            ? {
-                ...item,
-                status: "success" as const,
-                output: item.input,
-                branch: "main",
-                finished_at: new Date().toISOString(),
-              }
-            : item
-        ),
-      },
-    }
-
-    await service.updateAutomationRuns(claim)
-
-    try {
-      const workflowId = await ensureVersionCompiled(
-        service,
-        run.automation_id,
-        run.version
-      )
-      await engine.setStepSuccess({
-        idempotencyKey: {
-          action: "invoke",
-          transactionId: run.id,
-          stepId,
-          workflowId,
-        },
-        stepResponse: new StepResponse({
-          skipped: false,
-          output: waiting.input,
-          branch: "main",
-        }),
-      })
-      resumed++
-    } catch (error) {
-      logger.error(
-        `Automation run ${run.id} could not be resumed: ${(error as Error).message}`
-      )
-      await service.updateAutomationRuns({
-        id: run.id,
-        status: "waiting",
-        waiting_until: run.waiting_until,
-        wait_step_id: stepId,
-        node_runs: { items },
-      })
-    }
+    if (!waiting) continue
+    if (await resumeWaitingRun(container, run as any, timeoutResultFor(waiting))) resumed++
   }
 
   return resumed

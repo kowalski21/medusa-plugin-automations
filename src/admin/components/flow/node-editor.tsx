@@ -22,6 +22,8 @@ type Props = {
   problems?: string[]
   /** The automation being edited, so it is left out of the Run automation list. */
   automationId?: string
+  /** Offered next to a "needs execution_mode simple" problem. */
+  onSwitchSimple?: () => void
   /** Offered next to a "needs execution_mode durable" problem. */
   onSwitchDurable?: () => void
   switching?: boolean
@@ -83,7 +85,7 @@ const Tab = ({ active, onClick, children }: { active: boolean; onClick: () => vo
 )
 
 /** Edits a node: its name, its settings as a form (or JSON), and its retry options. */
-export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, switching, onChange, onDelete }: Props) {
+export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, onSwitchSimple, switching, onChange, onDelete }: Props) {
   const [mode, setMode] = useState<"form" | "json">("form")
 
   const workflowId = node.type.startsWith("workflow:") ? node.type.slice("workflow:".length) : undefined
@@ -274,6 +276,13 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
           {problems.map((problem) => (
             <Text key={problem} size="xsmall" className="text-ui-fg-error">{problem}</Text>
           ))}
+          {durable && onSwitchSimple && problems.some((p) => p.includes("needs execution_mode simple")) && (
+            <div>
+              <Button size="small" variant="secondary" isLoading={switching} onClick={onSwitchSimple}>
+                Switch this automation to simple
+              </Button>
+            </div>
+          )}
           {!durable && onSwitchDurable && problems.some((p) => p.includes("needs execution_mode durable")) && (
             <div>
               <Button size="small" variant="secondary" isLoading={switching} onClick={onSwitchDurable}>

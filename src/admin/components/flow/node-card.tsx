@@ -12,6 +12,16 @@ import {
   Tag,
   BellAlert,
   ArrowUpRightOnBox,
+  ArrowPath,
+  ArrowsPointingOut,
+  BarsArrowDown,
+  ChatBubble,
+  CheckCircle,
+  Envelope,
+  Funnel,
+  Layers3,
+  ListBullet,
+  SquaresPlus,
 } from "@medusajs/icons"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import type { ReactNode } from "react"
@@ -58,10 +68,10 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
-  if (["if", "switch", "stop"].includes(type)) return "logic"
-  if (["set", "query", "metadata", "log"].includes(type)) return "data"
-  if (["http_request", "emit_event", "run_automation"].includes(type)) return "network"
-  if (type === "wait") return "time"
+  if (["if", "switch", "stop", "loop", "merge"].includes(type)) return "logic"
+  if (["set", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out"].includes(type)) return "data"
+  if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook"].includes(type)) return "network"
+  if (type === "wait" || type === "approval") return "time"
   return "workflow"
 }
 
@@ -86,6 +96,16 @@ const iconFor = (type: string): ReactNode => {
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
+  if (type === "loop") return <ArrowPath />
+  if (type === "merge") return <SquaresPlus />
+  if (type === "filter") return <Funnel />
+  if (type === "sort") return <BarsArrowDown />
+  if (type === "limit") return <ListBullet />
+  if (type === "aggregate") return <Layers3 />
+  if (type === "split_out") return <ArrowsPointingOut />
+  if (type === "send_email") return <Envelope />
+  if (type === "respond_to_webhook") return <ChatBubble />
+  if (type === "approval") return <CheckCircle />
   if (type === "http_request") return <GlobeEurope />
   if (type === "run_workflow" || type.startsWith("workflow:")) return <PlaySolid />
   return <Adjustments />
@@ -118,6 +138,26 @@ export function describeNode(node: AutomationNode): string | null {
       return p.automation_id ? (p.wait === false ? "starts, does not wait" : "waits for the result") : null
     case "run_workflow":
       return p.workflow_id ? trim(text(p.workflow_id), 44) : null
+    case "loop":
+      return p.items ? trim(`each of ${text(p.items).replace(/^=/, "")}`, 44) : "each item of the input"
+    case "merge":
+      return text(p.mode ?? "append").replace(/_/g, " ")
+    case "filter":
+      return p.condition ? trim(text(p.condition).replace(/^=/, ""), 42) : null
+    case "sort":
+      return p.by ? trim(`${text(p.by).replace(/^=/, "")} ${p.order === "desc" ? "↓" : "↑"}`, 44) : "by value"
+    case "limit":
+      return p.count !== undefined ? `${p.from === "end" ? "last" : "first"} ${text(p.count)}` : null
+    case "aggregate":
+      return p.group_by ? trim(`by ${text(p.group_by)}`, 44) : "the whole list"
+    case "split_out":
+      return p.field ? trim(text(p.field), 44) : "the input list"
+    case "send_email":
+      return p.to ? trim(`${text(p.to).replace(/^=/, "")}${p.template ? ` · ${text(p.template)}` : ""}`, 44) : null
+    case "respond_to_webhook":
+      return `status ${p.status ?? 200}`
+    case "approval":
+      return p.title ? trim(text(p.title).replace(/^=/, ""), 44) : "waits for a person"
     case "wait":
       return p.until ? `until ${trim(text(p.until), 30)}` : p.seconds ? `${text(p.seconds)} seconds` : null
     case "set": {

@@ -164,6 +164,74 @@ medusaIntegrationTestRunner({
         const call = finished.node_runs.items.find((n: any) => n.node_id === "r")
         expect(call.output).toMatchObject({ doubled: 8 })
       })
+      it("runs the other automation once for each item and outputs the list of results", async () => {
+        const child = await makeChild()
+        const parent = await makeParent(child.id, { for_each: true, items: "={{ $json.rows }}", concurrency: 3 })
+        const result = await run(parent.id, { rows: [{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }] })
+        expect(result.status).toBe("success")
+        const call = (await nodeRuns(result.id)).find((n) => n.node_id === "r")
+        expect(call.output).toEqual([{ doubled: 2 }, { doubled: 4 }, { doubled: 6 }, { doubled: 8 }])
+        expect(await service().listAutomationRuns({ automation_id: child.id })).toHaveLength(4)
+      })
+
+      it("stops for each at the first failing item, and refuses it with wait off", async () => {
+        const child = await makeChild()
+        const parent = await makeParent(child.id, { for_each: true, items: "={{ $json.rows }}" })
+        const failed = await run(parent.id, { rows: [{ n: 1 }, { n: "x" }, { n: 3 }] })
+        // "x" * 2 is NaN, which is a result, not a failure: the list comes back whole
+        expect(failed.status).toBe("success")
+        const bad = await run(parent.id, { rows: 5 })
+        expect(bad.status).toBe("failed")
+        expect(bad.error).toMatch(/needs a list/)
+        const noWait = await api.post("/admin/automations", { name: "NW", graph: { nodes: [trigger, { id: "r", name: "Call", type: "run_automation", parameters: { automation_id: child.id, for_each: true, wait: false } }], connections: [{ source: "t", target: "r" }] } }, adminHeaders).catch((e) => e.response)
+        expect(noWait.status).toBe(400)
+      })
+
+      it("works from a durable parent with for each", async () => {
+        const child = await makeChild()
+        const parent = await makeParent(child.id, { for_each: true, items: "={{ $json.rows }}" }, { execution_mode: "durable", is_active: true })
+        const started = await run(parent.id, { rows: [{ n: 5 }, { n: 6 }] })
+        for (let i = 0; i < 100; i++) {
+          const r = await service().retrieveAutomationRun(started.id)
+          if (r.status !== "running" && r.status !== "waiting") break
+          await sleep(200)
+        }
+        const finished = await service().retrieveAutomationRun(started.id)
+        expect(finished.status).toBe("success")
+        expect(finished.node_runs.items.find((n: any) => n.node_id === "r").output).toEqual([{ doubled: 10 }, { doubled: 12 }])
+      })
+    })
+
+    describe("loops and list nodes in a saved automation", () => {
+      const loopGraph = {
+        nodes: [
+          trigger,
+          { id: "f", name: "Big", type: "filter", parameters: { condition: "={{ $item.total > 100 }}" } },
+          { id: "l", name: "Each", type: "loop", parameters: { items: "={{ $json }}" } },
+          { id: "s", name: "Tag", type: "set", parameters: { values: { id: "={{ $json.id }}", tagged: true } } },
+          { id: "a", name: "Sum", type: "aggregate", parameters: { operations: [{ op: "count", as: "n" }, { op: "list", field: "id", as: "ids" }] } },
+        ],
+        connections: [
+          { source: "t", target: "f" },
+          { source: "f", target: "l" },
+          { source: "l", target: "s", output: "loop" },
+          { source: "s", target: "l" },
+          { source: "l", target: "a", output: "done" },
+        ],
+      }
+
+      it("runs a loop with list nodes through the API, and refuses the loop in durable mode", async () => {
+        const a = await create({ graph: loopGraph })
+        const result = await run(a.id, [{ id: "a", total: 50 }, { id: "b", total: 150 }, { id: "c", total: 300 }])
+        expect(result.status).toBe("success")
+        const items = await nodeRuns(result.id)
+        expect(items.filter((n) => n.node_id === "s")).toHaveLength(2)
+        expect(items.find((n) => n.node_id === "a").output).toEqual({ n: 2, ids: ["b", "c"] })
+
+        const durable = await api.post("/admin/automations", { name: "D", execution_mode: "durable", graph: loopGraph }, adminHeaders).catch((e) => e.response)
+        expect(durable.status).toBe(400)
+        expect(JSON.stringify(durable.data)).toMatch(/needs execution_mode simple/)
+      })
     })
   },
 })

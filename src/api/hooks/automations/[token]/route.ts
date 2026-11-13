@@ -4,6 +4,7 @@ import AutomationModuleService from "../../../../modules/automation/service"
 import { AUTOMATION_MODULE } from "../../../../types"
 import { startAutomationRun } from "../../../../durable"
 import { triggersOf } from "../../../../triggers"
+import { replyForRun } from "../../../../webhook-response"
 
 /**
  * Public webhook trigger. The token in the URL is the only credential, so
@@ -32,6 +33,19 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       data: { body: req.body ?? null, query: req.query },
     },
   })
+
+  if ((webhook as any).respond === "from_node") {
+    const reply = await replyForRun(service, result.run_id)
+    for (const [name, value] of Object.entries(reply.headers)) res.setHeader(name, value)
+    res.status(reply.status)
+    if (typeof reply.body === "string") {
+      if (!reply.headers["content-type"]) res.setHeader("content-type", "text/plain; charset=utf-8")
+      res.send(reply.body)
+    } else {
+      res.json(reply.body ?? null)
+    }
+    return
+  }
 
   res.json({ run_id: result.run_id, status: result.status })
 }

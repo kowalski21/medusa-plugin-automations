@@ -1,8 +1,7 @@
 import { MedusaContainer } from "@medusajs/framework/types"
-import { resolveParameters } from "../expression"
 import { getNode } from "../nodes"
 import { AutomationGraph, AutomationNode, AutomationTrigger, NodeRun } from "../types"
-import { buildExpressionContext, forLog } from "./run-node"
+import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
 
 const isPlaceholder = (value: unknown) =>
   typeof value === "string" && (value.startsWith("[truncated:") || value === "[not serialisable]")
@@ -85,8 +84,11 @@ export async function runSingleNode({
 
   try {
     const context = buildExpressionContext({ trigger, automation, runId, now: new Date(), input: value, outputsByName })
-    const parameters = resolveParameters(node.parameters ?? {}, context)
+    const parameters = resolveNodeParameters(definition, node.parameters ?? {}, context)
     const result = await definition.execute({
+      evaluate: makeEvaluate(context),
+      state: {},
+      ...(definition.joins ? { inputs: [{ node_id: "input", node_name: "Input", output: value, branch: "main" }] } : {}),
       parameters,
       input: value,
       trigger,

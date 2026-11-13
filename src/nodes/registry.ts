@@ -16,7 +16,25 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
   container: MedusaContainer
   /** Set in durable mode only. `attempt` starts at 1 and grows on retries. */
   durable?: { run_id: string; node_id: string; attempt: number }
+  /**
+   * Evaluates an expression that was left unresolved (see `deferred`), with
+   * extra variables such as `$item`. Anything that is not an expression is returned as is.
+   */
+  evaluate?: (expression: unknown, scope?: Record<string, unknown>) => unknown
+  /**
+   * Simple mode: an object that belongs to this node in this run and is kept between
+   * its executions, which is how a loop remembers where it is. Empty on the first one.
+   */
+  state?: Record<string, unknown>
+  /**
+   * Nodes with `joins` only: what each node that connects to this one delivered,
+   * in the order of the connections.
+   */
+  inputs?: { node_id: string; node_name: string; output: unknown; branch: string }[]
 }
+
+/** What a parked node is waiting for besides time, shown in the run log. */
+export type NodePending = { kind: "approval"; title: string; message?: string }
 
 export type NodeResult = {
   /** Becomes `$json` for the next node. Must be JSON-serialisable. */
@@ -52,6 +70,26 @@ export type NodeDefinition<TParameters = Record<string, any>> = {
   check?(parameters: TParameters): string[]
   /** True when the node only works in durable mode (e.g. `wait`). */
   durableOnly?: boolean
+  /** True when the node only works in simple mode (it needs a cycle in the graph, or state kept between executions). */
+  simpleOnly?: boolean
+  /**
+   * Names of top-level parameters that are not resolved before the node runs. The node
+   * evaluates them itself with `evaluate`, once per item, so `$item` can be used in them.
+   */
+  deferred?: string[]
+  /**
+   * The node waits for what all the nodes that connect to it delivered and runs once with
+   * `inputs`. When the rest of the run is over, one that is still missing something runs with
+   * what it has, so a branch that was not taken does not hold it forever.
+   */
+  joins?: boolean
+  /** The node keeps `state` between executions, so a failed run cannot be retried from the middle. */
+  stateful?: boolean
+  /**
+   * Durable: what a waiting node gives when its time is up and nobody resumed it.
+   * Without it the node passes its input on through `main`.
+   */
+  timeoutResult?(input: unknown): { output: unknown; branch: string }
   execute(
     args: NodeExecuteArgs<TParameters>
   ): Promise<NodeResult> | NodeResult
@@ -61,7 +99,7 @@ export type NodeDefinition<TParameters = Record<string, any>> = {
    */
   suspend?(
     args: NodeExecuteArgs<TParameters>
-  ): Promise<{ resume_at: Date }> | { resume_at: Date }
+  ): Promise<{ resume_at: Date; pending?: NodePending }> | { resume_at: Date; pending?: NodePending }
   /**
    * Undoes the node's effect when a later node fails for good. Called in
    * durable mode, in reverse order, for nodes that completed. `compensation`

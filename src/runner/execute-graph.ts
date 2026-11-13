@@ -1,16 +1,14 @@
 import { MedusaContainer } from "@medusajs/framework/types"
-import {
-  EvaluationLimits,
-  resolveParameters,
-} from "../expression"
+import { EvaluationLimits } from "../expression"
 import { getNode } from "../nodes"
+import type { NodeExecuteArgs } from "../nodes/registry"
 import {
   AutomationGraph,
   AutomationNode,
   AutomationTrigger,
   NodeRun,
 } from "../types"
-import { buildExpressionContext, forLog } from "./run-node"
+import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
 import { TRIGGER_NODE_TYPE, validateGraph } from "./validate-graph"
 
 export type ExecuteGraphInput = {
@@ -36,7 +34,15 @@ export type ExecuteGraphResult = {
   error?: string
 }
 
-const DEFAULT_MAX_NODE_EXECUTIONS = 200
+/** Loops count: every pass through the body adds its nodes. Raise it for long lists with `AUTOMATIONS_MAX_NODE_EXECUTIONS`. */
+const DEFAULT_MAX_NODE_EXECUTIONS = Number(process.env.AUTOMATIONS_MAX_NODE_EXECUTIONS) || 1000
+
+type Queued = {
+  node: AutomationNode
+  input: unknown
+  /** The node that delivered it, which a joining node needs to tell its inputs apart. */
+  from?: string
+}
 /**
  * Runs an automation graph from its trigger node.
  *
@@ -66,11 +72,17 @@ export async function executeGraph({
   const outputsByName: Record<string, unknown> = Object.create(null)
   const now = new Date()
 
-  const queue: { node: AutomationNode; input: unknown }[] = [
-    { node: start, input: trigger.data },
-  ]
+  const queue: Queued[] = [{ node: start, input: trigger.data }]
 
   if (resume) {
+    const stateful = graph.nodes.find((n) => getNode(n.type)?.stateful || getNode(n.type)?.joins)
+    if (stateful) {
+      return {
+        status: "failed",
+        node_runs: nodeRuns,
+        error: `"${stateful.name}" keeps track of the run as it goes, so a run that uses it cannot be retried from the failed node. Run it again from the start`,
+      }
+    }
     const replayed = replayRun(resume, queue, nodesById, graph, outputsByName)
     if (typeof replayed === "string") {
       return { status: "failed", node_runs: nodeRuns, error: replayed }
@@ -78,7 +90,42 @@ export async function executeGraph({
     nodeRuns.push(...replayed)
   }
 
-  while (queue.length) {
+  // what each node remembers between its executions (a loop), and what joining nodes have been given so far
+  const states = new Map<string, Record<string, unknown>>()
+  const held = new Map<string, Map<string, { output: unknown; branch: string }>>()
+  const sourcesOf = (id: string) => new Set(graph.connections.filter((c) => c.target === id).map((c) => c.source))
+  const takeInputs = (id: string): NonNullable<NodeExecuteArgs["inputs"]> => {
+    const got = held.get(id)!
+    held.delete(id)
+    const ordered: NonNullable<NodeExecuteArgs["inputs"]> = []
+    for (const connection of graph.connections) {
+      const delivery = connection.target === id ? got.get(connection.source) : undefined
+      if (delivery && !ordered.some((o) => o.node_id === connection.source)) {
+        ordered.push({ node_id: connection.source, node_name: nodesById.get(connection.source)?.name ?? connection.source, ...delivery })
+      }
+    }
+    return ordered
+  }
+
+  for (;;) {
+    let next = queue.shift()
+    let inputs: NodeExecuteArgs["inputs"]
+
+    if (!next) {
+      // the rest of the run is over: a join that is still missing something goes with what it has
+      const waiting = held.keys().next()
+      if (waiting.done) break
+      inputs = takeInputs(waiting.value)
+      next = { node: nodesById.get(waiting.value)!, input: inputs[0]?.output ?? null }
+    } else if (getNode(next.node.type)?.joins) {
+      const got = held.get(next.node.id) ?? new Map()
+      got.set(next.from ?? "", { output: next.input, branch: "main" })
+      held.set(next.node.id, got)
+      if (got.size < sourcesOf(next.node.id).size) continue
+      inputs = takeInputs(next.node.id)
+      next = { node: next.node, input: inputs[0]?.output ?? next.input }
+    }
+
     if (nodeRuns.length >= maxNodeExecutions) {
       return {
         status: "failed",
@@ -87,7 +134,7 @@ export async function executeGraph({
       }
     }
 
-    const { node, input } = queue.shift()!
+    const { node, input } = next
     const startedAt = new Date().toISOString()
 
     const context = buildExpressionContext({
@@ -117,18 +164,20 @@ export async function executeGraph({
         })
         for (const connection of graph.connections) {
           if (connection.source === node.id && (connection.output ?? "main") === "main") {
-            queue.push({ node: nodesById.get(connection.target)!, input: node.pinned.output })
+            queue.push({ node: nodesById.get(connection.target)!, input: node.pinned.output, from: node.id })
           }
         }
         continue
       }
 
       const definition = getNode(node.type)!
-      const parameters = resolveParameters(
+      const parameters = resolveNodeParameters(
+        definition,
         node.parameters ?? {},
         context,
         expressionLimits
       )
+      if (!states.has(node.id)) states.set(node.id, {})
 
       const result = await definition.execute({
         parameters,
@@ -137,6 +186,9 @@ export async function executeGraph({
         automation: { id: automation.id, name: automation.name },
         run_id: runId,
         container,
+        evaluate: makeEvaluate(context, expressionLimits),
+        state: states.get(node.id),
+        ...(inputs ? { inputs } : {}),
       })
 
       const branch = result.branch ?? "main"
@@ -163,6 +215,7 @@ export async function executeGraph({
           queue.push({
             node: nodesById.get(connection.target)!,
             input: result.output,
+            from: node.id,
           })
         }
       }
@@ -202,7 +255,7 @@ const isPlaceholder = (value: unknown) =>
  */
 function replayRun(
   recorded: NodeRun[],
-  queue: { node: AutomationNode; input: unknown }[],
+  queue: Queued[],
   nodesById: Map<string, AutomationNode>,
   graph: AutomationGraph,
   outputsByName: Record<string, unknown>
@@ -228,7 +281,7 @@ function replayRun(
     const branch = item.branch ?? "main"
     for (const connection of graph.connections) {
       if (connection.source === item.node_id && (connection.output ?? "main") === branch) {
-        queue.push({ node: nodesById.get(connection.target)!, input: item.output })
+        queue.push({ node: nodesById.get(connection.target)!, input: item.output, from: item.node_id })
       }
     }
   }

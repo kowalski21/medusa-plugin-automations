@@ -18,6 +18,7 @@ export const GET = async (
       outputs_from: node.outputsFrom ?? null,
       parameters: node.parameters ?? null,
       durable_only: Boolean(node.durableOnly),
+      simple_only: Boolean(node.simpleOnly),
     })),
   })
 }

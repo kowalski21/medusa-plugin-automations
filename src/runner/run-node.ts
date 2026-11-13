@@ -1,4 +1,5 @@
-import { ExpressionContext, safeFunction } from "../expression"
+import { EvaluationLimits, ExpressionContext, evaluateExpression, isExpression, resolveParameters, safeFunction } from "../expression"
+import type { NodeDefinition } from "../nodes/registry"
 import { AutomationTrigger } from "../types"
 
 const MAX_LOGGED_VALUE_LENGTH = 50_000
@@ -50,4 +51,24 @@ export function buildExpressionContext(args: {
       return { json: outputsByName[name] }
     }),
   }
+}
+
+/** Resolves a node's expressions, except those of parameters the node asked to evaluate itself. */
+export function resolveNodeParameters(
+  definition: Pick<NodeDefinition, "deferred">,
+  parameters: Record<string, unknown>,
+  context: ExpressionContext,
+  limits?: Partial<EvaluationLimits>
+): Record<string, unknown> {
+  const deferred = new Set(definition.deferred ?? [])
+  if (!deferred.size) return resolveParameters(parameters, context, limits)
+  const keep = Object.entries(parameters).filter(([key]) => deferred.has(key))
+  const rest = Object.entries(parameters).filter(([key]) => !deferred.has(key))
+  return { ...resolveParameters(Object.fromEntries(rest), context, limits), ...Object.fromEntries(keep) }
+}
+
+/** The `evaluate` a node is given: evaluates an expression in the node's own context, plus the extra variables. */
+export function makeEvaluate(context: ExpressionContext, limits?: Partial<EvaluationLimits>) {
+  return (expression: unknown, scope?: Record<string, unknown>): unknown =>
+    isExpression(expression) ? evaluateExpression(expression, scope ? { ...context, ...scope } : context, limits) : expression
 }

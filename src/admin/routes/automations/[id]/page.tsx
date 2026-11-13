@@ -702,6 +702,7 @@ const AutomationPage = () => {
                 problems={problems?.byNode.get(selectedNode.id)}
                 automationId={a.id}
                 onSwitchDurable={() => switchMode("durable")}
+                onSwitchSimple={() => switchMode("simple")}
                 switching={switching}
                 onChange={(patch) => {
                   checkpoint(`edit:${selectedNode.id}`)
@@ -735,6 +736,7 @@ const AutomationPage = () => {
               nodeInfo={nodeInfo}
               workflowInfo={workflowInfo}
               waitingUntil={overlayRun?.status === "waiting" ? overlayRun.waiting_until : null}
+              runId={overlayRun?.id}
             />
           ) : panel === "history" ? (
             <VersionPanel

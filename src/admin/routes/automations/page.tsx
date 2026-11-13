@@ -202,6 +202,9 @@ const AutomationsPage = () => {
           <Link to="/automations/runs">
             <Button size="small" variant="secondary">All runs</Button>
           </Link>
+          <Link to="/automations/approvals">
+            <Button size="small" variant="secondary">Approvals</Button>
+          </Link>
           <Link to="/automations/catalog">
             <Button size="small" variant="secondary">Workflow catalog</Button>
           </Link>

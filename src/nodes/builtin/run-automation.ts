@@ -2,13 +2,20 @@ import { MedusaError } from "@medusajs/framework/utils"
 import AutomationModuleService from "../../modules/automation/service"
 import { AUTOMATION_MODULE, AutomationTrigger, NodeRun } from "../../types"
 import type { NodeDefinition } from "../registry"
+import { listFrom } from "./list-helpers"
 
 type RunAutomationParameters = {
   automation_id?: string
   input?: unknown
   wait?: boolean
   timeout_seconds?: number
+  for_each?: boolean
+  items?: unknown
+  concurrency?: number
 }
+
+/** How many items one for-each node may go through. */
+const MAX_FOR_EACH = 1000
 
 /** How many automations deep a chain may go before it is stopped. */
 export const MAX_AUTOMATION_DEPTH = 5
@@ -36,12 +43,18 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
       input: { description: "Becomes the trigger data of the other automation. Defaults to the data this node received." },
       wait: { type: "boolean", description: "Wait for it to finish (default). Off: start it and carry on." },
       timeout_seconds: { type: "number", description: "How long to wait for it, 1 to 3600 (default 300)." },
+      for_each: { type: "boolean", description: "Run the other automation once for each item of a list, with the item as its trigger data. It outputs the list of results. This is the way to loop in a durable automation." },
+      items: { description: "For each: the list, such as ={{ $json.orders }}. Empty uses the list that reached this node." },
+      concurrency: { type: "number", description: "For each: how many run at the same time, 1 to 5 (default 1: one after the other)." },
     },
   },
-  check: ({ timeout_seconds }) =>
-    typeof timeout_seconds === "number" && (timeout_seconds < 1 || timeout_seconds > 3600)
-      ? ["parameters.timeout_seconds: use a value from 1 to 3600"]
-      : [],
+  check: ({ timeout_seconds, concurrency, for_each, wait }) => {
+    const problems: string[] = []
+    if (typeof timeout_seconds === "number" && (timeout_seconds < 1 || timeout_seconds > 3600)) problems.push("parameters.timeout_seconds: use a value from 1 to 3600")
+    if (typeof concurrency === "number" && (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 5)) problems.push("parameters.concurrency: use a whole number from 1 to 5")
+    if (for_each === true && wait === false) problems.push("parameters.wait: for each needs to wait for the results")
+    return problems
+  },
   execute: async ({ parameters, input, trigger, automation, run_id, container }) => {
     const childId = parameters.automation_id
     if (!childId || typeof childId !== "string") {
@@ -71,48 +84,78 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
       throw new MedusaError(MedusaError.Types.NOT_FOUND, `run_automation: automation ${childId} does not exist`)
     }
 
-    const childTrigger: AutomationTrigger = {
+    const baseTrigger: AutomationTrigger = {
       type: "automation",
       data: parameters.input === undefined ? input : parameters.input,
       parent: { automation_id: automation.id, run_id, chain },
     }
     // loaded here because the durable runner itself loads the node registry
     const { startAutomationRun } = require("../../durable") as typeof import("../../durable")
-    const start = () => startAutomationRun({ container, automationId: childId, trigger: childTrigger })
+    const start = (data: unknown) =>
+      startAutomationRun({ container, automationId: childId, trigger: { ...baseTrigger, data } })
 
-    if (parameters.wait === false) {
+    if (parameters.wait === false && !parameters.for_each) {
       // errors of the other run are on that run; this node only starts it
-      void start().catch(() => undefined)
+      void start(baseTrigger.data).catch(() => undefined)
       return { output: { started: true, automation_id: childId }, logs: [`started "${child.name}" without waiting`] }
     }
 
-    const started = await start()
     const seconds = Number(parameters.timeout_seconds) || DEFAULT_TIMEOUT_SECONDS
-    const deadline = Date.now() + seconds * 1000
 
-    let run = await service.retrieveAutomationRun(started.run_id)
-    // a durable automation may still be running, retrying or waiting after it was started
-    while (run.status === "running" || run.status === "waiting") {
-      if (Date.now() > deadline) {
+    /** Starts one run and waits for it; returns its result or throws why it did not succeed. */
+    const runAndWait = async (data: unknown) => {
+      const started = await start(data)
+      const deadline = Date.now() + seconds * 1000
+
+      let run = await service.retrieveAutomationRun(started.run_id)
+      // a durable automation may still be running, retrying or waiting after it was started
+      while (run.status === "running" || run.status === "waiting") {
+        if (Date.now() > deadline) {
+          throw new MedusaError(
+            MedusaError.Types.UNEXPECTED_STATE,
+            `run_automation: "${child.name}" (run ${run.id}) was still ${run.status} after ${seconds} s`
+          )
+        }
+        await sleep(POLL_MS)
+        run = await service.retrieveAutomationRun(started.run_id)
+      }
+
+      if (run.status !== "success") {
         throw new MedusaError(
           MedusaError.Types.UNEXPECTED_STATE,
-          `run_automation: "${child.name}" (run ${run.id}) was still ${run.status} after ${seconds} s`
+          `run_automation: "${child.name}" failed (run ${run.id}): ${run.error ?? "no error recorded"}`
         )
       }
-      await sleep(POLL_MS)
-      run = await service.retrieveAutomationRun(started.run_id)
+      return { run, result: resultOf((run.node_runs as { items?: NodeRun[] } | null)?.items) }
     }
 
-    if (run.status !== "success") {
-      throw new MedusaError(
-        MedusaError.Types.UNEXPECTED_STATE,
-        `run_automation: "${child.name}" failed (run ${run.id}): ${run.error ?? "no error recorded"}`
+    if (parameters.for_each) {
+      const items = listFrom("run_automation", parameters.items, input)
+      if (items.length > MAX_FOR_EACH) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, `run_automation: for each is limited to ${MAX_FOR_EACH} items`)
+      }
+      const width = Math.min(5, Math.max(1, Number(parameters.concurrency) || 1))
+      const results: unknown[] = new Array(items.length)
+      let next = 0
+      let failure: unknown
+      // a few at a time; the first failure stops starting new ones
+      await Promise.all(
+        Array.from({ length: Math.min(width, items.length) }, async () => {
+          while (next < items.length && failure === undefined) {
+            const index = next++
+            try {
+              results[index] = (await runAndWait(items[index])).result
+            } catch (error) {
+              failure ??= error
+            }
+          }
+        })
       )
+      if (failure !== undefined) throw failure
+      return { output: results, logs: [`ran "${child.name}" for ${items.length} item${items.length === 1 ? "" : "s"}`] }
     }
 
-    return {
-      output: resultOf((run.node_runs as { items?: NodeRun[] } | null)?.items),
-      logs: [`ran "${child.name}" (run ${run.id}) → success`],
-    }
+    const { run, result } = await runAndWait(baseTrigger.data)
+    return { output: result, logs: [`ran "${child.name}" (run ${run.id}) → success`] }
   },
 }

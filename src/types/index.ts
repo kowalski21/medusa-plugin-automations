@@ -93,6 +93,8 @@ export type NodeRun = {
   reused?: boolean
   /** The node was not executed: its pinned sample was used as the output. */
   pinned?: boolean
+  /** Set while a waiting node needs a person: the question they are asked. */
+  pending?: { kind: "approval"; title: string; message?: string }
   /** Text the node printed (the `log` node), shown in the run log. */
   logs?: string[]
   error?: string

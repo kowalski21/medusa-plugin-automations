@@ -28,8 +28,12 @@ export type CronTrigger = {
   next_run_at?: string | null
 }
 
-/** The URL is the automation's own; there can be one webhook trigger. */
-export type WebhookTrigger = { id: string; type: "webhook" }
+/**
+ * The URL is the automation's own; there can be one webhook trigger.
+ * `respond` is what the caller gets: the run id at once (default), or what a
+ * Respond to webhook node in the automation sets.
+ */
+export type WebhookTrigger = { id: string; type: "webhook"; respond?: "immediately" | "from_node" }
 
 export type TriggerConfig = EventTrigger | CronTrigger | WebhookTrigger
 
@@ -112,7 +116,7 @@ export function cleanTriggers(triggers: TriggerConfig[]): TriggerConfig[] {
         next_run_at: t.next_run_at ?? null,
       }
     }
-    return { id, type: "webhook" }
+    return { id, type: "webhook", ...(t.respond === "from_node" ? { respond: "from_node" as const } : {}) }
   })
 }
 

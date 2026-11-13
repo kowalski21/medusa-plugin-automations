@@ -11,10 +11,9 @@ import { WorkflowManager } from "@medusajs/framework/orchestration"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
 import { notifyRunFailed } from "../failure-handler"
-import { resolveParameters } from "../expression"
 import AutomationModuleService from "../modules/automation/service"
 import { getNode } from "../nodes"
-import { buildExpressionContext, forLog } from "../runner/run-node"
+import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "../runner/run-node"
 import { TRIGGER_NODE_TYPE, validateGraph } from "../runner/validate-graph"
 import {
   AUTOMATION_MODULE,
@@ -253,18 +252,27 @@ function buildNodeStep(
       }
 
       try {
-        const parameters = resolveParameters(
-          node.parameters ?? {},
-          buildExpressionContext({
-            trigger: run.trigger,
-            automation,
-            runId: run.run_id,
-            now: new Date(run.started_at),
-            input,
-            outputsByName,
-          })
-        )
+        const context = buildExpressionContext({
+          trigger: run.trigger,
+          automation,
+          runId: run.run_id,
+          now: new Date(run.started_at),
+          input,
+          outputsByName,
+        })
+        const parameters = resolveNodeParameters(definition, node.parameters ?? {}, context)
+        // a joining node is given everything that was delivered to it, in the order of the connections
+        const inputs = definition.joins
+          ? incoming.flatMap((connection) => {
+              const up = ups[connection.source]
+              return up && !up.skipped && (up.branch ?? "main") === (connection.output ?? "main")
+                ? [{ node_id: connection.source, node_name: namesById.get(connection.source)!, output: up.output, branch: up.branch ?? "main" }]
+                : []
+            }).filter((entry, i, all) => all.findIndex((e) => e.node_id === entry.node_id) === i)
+          : undefined
         const args = {
+          evaluate: makeEvaluate(context),
+          ...(inputs ? { inputs } : {}),
           parameters,
           input,
           trigger: run.trigger,
@@ -275,11 +283,11 @@ function buildNodeStep(
         }
 
         if (definition.suspend) {
-          const { resume_at } = await definition.suspend(args)
+          const { resume_at, pending } = await definition.suspend(args)
           await recordNodeRun(
             service,
             run.run_id,
-            { ...base, status: "waiting", finished_at: startedAt },
+            { ...base, status: "waiting", finished_at: startedAt, ...(pending ? { pending } : {}) },
             { status: "waiting", waiting_until: resume_at, wait_step_id: stepName }
           )
           // Returning nothing parks the step until the wait is over.

@@ -58,6 +58,8 @@ export type NodeTypeInfo = {
   /** Outputs named by the node's settings (a switch has one per case). */
   outputs_from: OutputsFrom | null
   durable_only: boolean
+  /** Needs execution_mode simple (loops keep state between executions). */
+  simple_only?: boolean
   /** JSON Schema of the node's settings, when it has one. */
   parameters: JsonSchema | null
 }
@@ -422,4 +424,42 @@ export const triggerSample = (automation: Pick<Automation, "metadata">): { data:
 export const backendOrigin = () => {
   const url = typeof __BACKEND_URL__ === "string" ? __BACKEND_URL__ : ""
   return (url && url !== "/" ? url : window.location.origin).replace(/\/+$/, "")
+}
+
+export type ApprovalRow = {
+  run_id: string
+  automation_id: string
+  automation_name: string
+  node_id: string
+  node_name: string
+  title: string
+  message: string | null
+  input: unknown
+  requested_at: string
+  expires_at: string | null
+}
+
+/** The approvals runs are waiting on; refreshed every 15 s. */
+export const useApprovals = () =>
+  useQuery({
+    queryKey: ["automation-approvals"],
+    refetchInterval: 15_000,
+    queryFn: () => sdk.client.fetch<{ approvals: ApprovalRow[] }>("/admin/automation-approvals"),
+  })
+
+/** Approves or rejects the approval a run waits on. */
+export const useDecideApproval = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { automationId: string; runId: string; decision: "approved" | "rejected"; comment?: string }) =>
+      sdk.client.fetch(`/admin/automations/${v.automationId}/runs/${v.runId}/approval`, {
+        method: "POST",
+        body: { decision: v.decision, comment: v.comment?.trim() || undefined },
+      }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["automation-approvals"] })
+      client.invalidateQueries({ queryKey: ["automation-runs"] })
+      client.invalidateQueries({ queryKey: ["automation-run"] })
+    },
+  })
 }

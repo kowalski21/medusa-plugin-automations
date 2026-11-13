@@ -168,6 +168,21 @@ export function TriggerSettings({ automation }: { automation: Automation }) {
                 </Card>
               ) : (
                 <Card key={trigger.id} title="Webhook" onRemove={() => remove(trigger.id)}>
+                  <div className="flex flex-col gap-y-1" style={{ marginBottom: 8 }}>
+                    <Label size="small" weight="plus">Answer to the caller</Label>
+                    <Select value={trigger.respond ?? "immediately"} onValueChange={(v) => change(trigger.id, { respond: v as "immediately" | "from_node" })}>
+                      <Select.Trigger><Select.Value /></Select.Trigger>
+                      <Select.Content>
+                        <Select.Item value="immediately">At once, with the run id</Select.Item>
+                        <Select.Item value="from_node">From a Respond to webhook node</Select.Item>
+                      </Select.Content>
+                    </Select>
+                    {trigger.respond === "from_node" && (
+                      <Text size="xsmall" className="text-ui-fg-subtle">
+                        The caller waits for the node (up to 30 seconds) and gets its status, headers and body. Add a Respond to webhook node to the flow.
+                      </Text>
+                    )}
+                  </div>
                   {triggersOf(automation).some((t) => t.type === "webhook") ? (
                     <WebhookTest automation={automation} onClose={() => setOpen(false)} />
                   ) : (
