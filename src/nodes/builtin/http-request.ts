@@ -1,11 +1,14 @@
 import { lookup } from "node:dns/promises"
 import { BlockList, isIP } from "node:net"
 import { MedusaError } from "@medusajs/framework/utils"
+import { authFor, hostAllowed } from "../../credentials"
 import { NodeDefinition } from "../registry"
 
 type HttpRequestParameters = {
   url?: string
   method?: string
+  /** The name of a stored credential to authenticate with. */
+  credential?: string
   headers?: Record<string, string>
   query?: Record<string, string | number | boolean>
   /** Objects are sent as JSON; strings are sent as-is. */
@@ -109,6 +112,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
     properties: {
       url: { type: "string", description: "http or https; addresses inside your network are refused." },
       method: { enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], description: "Defaults to GET." },
+      credential: { type: "string", "x-credential": true, description: "The name of a stored credential (Automations > More > Credentials). Its login is added to the request, and it is only sent to the hosts the credential allows." },
       headers: { type: "object", additionalProperties: { type: "string" } },
       query: {
         type: "object",
@@ -120,7 +124,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
       fail_on_error_status: { type: "boolean", description: "Fail the node on a non-2xx response. Defaults to true." },
     },
   },
-  execute: async ({ parameters, signal }) => {
+  execute: async ({ parameters, signal, credentials }) => {
     if (!parameters.url || typeof parameters.url !== "string") {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
@@ -142,10 +146,26 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
       url.searchParams.set(key, String(value))
     }
 
+    let auth: ReturnType<typeof authFor> | undefined
+    if (parameters.credential) {
+      if (!credentials) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "http_request: credentials are not available here")
+      const credential = await credentials.get(String(parameters.credential))
+      if (!hostAllowed(credential, url.hostname)) {
+        throw new MedusaError(
+          MedusaError.Types.NOT_ALLOWED,
+          `http_request: credential "${credential.name}" may only be sent to ${credential.allowed_hosts.join(", ")}, not to ${url.hostname}`
+        )
+      }
+      auth = authFor(credential)
+      for (const [key, value] of Object.entries(auth.query)) url.searchParams.set(key, value)
+    }
+
     await assertPublicUrl(url)
 
     const method = (parameters.method ?? "GET").toUpperCase()
     const headers = new Headers(parameters.headers ?? {})
+    // the credential wins over a header typed into the node
+    for (const [key, value] of Object.entries(auth?.headers ?? {})) headers.set(key, value)
     let body: string | undefined
 
     if (parameters.body !== undefined && method !== "GET" && method !== "HEAD") {

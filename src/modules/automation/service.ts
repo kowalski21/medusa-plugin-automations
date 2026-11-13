@@ -1,5 +1,6 @@
 import { MedusaService } from "@medusajs/framework/utils"
 import Automation from "./models/automation"
+import AutomationCredential from "./models/automation-credential"
 import AutomationRun from "./models/automation-run"
 import AutomationVersion from "./models/automation-version"
 import AutomationWorkflowOverride from "./models/workflow-override"
@@ -12,6 +13,7 @@ const MAX_EVENT_RUNS_PER_MINUTE = 60
 
 class AutomationModuleService extends MedusaService({
   Automation,
+  AutomationCredential,
   AutomationRun,
   AutomationVersion,
   AutomationWorkflowOverride,

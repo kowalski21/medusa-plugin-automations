@@ -6,6 +6,8 @@ import { AdminUpdateWorkflowOverride } from "./admin/automation-workflows/valida
 import {
   AdminBulkRuns,
   AdminCreateAutomation,
+  AdminCreateCredential,
+  AdminUpdateCredential,
   AdminDecideApproval,
   AdminRunAutomation,
   AdminRunNode,
@@ -38,6 +40,16 @@ export default defineMiddlewares({
       method: ["POST"],
       matcher: "/admin/automations/:id/nodes/:nodeId/run",
       middlewares: [validateAndTransformBody(AdminRunNode)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automation-credentials",
+      middlewares: [validateAndTransformBody(AdminCreateCredential)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automation-credentials/:id",
+      middlewares: [validateAndTransformBody(AdminUpdateCredential)],
     },
     {
       method: ["POST"],

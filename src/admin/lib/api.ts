@@ -493,3 +493,43 @@ export const useDecideApproval = () => {
     },
   })
 }
+
+export type CredentialType = "bearer" | "basic" | "header" | "query" | "custom"
+
+export type CredentialRow = {
+  id: string
+  name: string
+  type: CredentialType
+  description: string | null
+  allowed_hosts: string[]
+  fields: { name: string; secret: boolean; value?: string }[]
+  unreadable?: string
+  used_by: { id: string; name: string }[]
+  created_at: string
+  updated_at: string
+}
+
+/** The stored credentials. Their secrets are never sent to the admin. */
+export const useCredentials = () =>
+  useQuery({
+    queryKey: ["automation-credentials"],
+    queryFn: () => sdk.client.fetch<{ credentials: CredentialRow[]; encryption_ready: boolean }>("/admin/automation-credentials"),
+  })
+
+export const useSaveCredential = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id?: string; body: Record<string, unknown> }) =>
+      sdk.client.fetch<{ credential: CredentialRow }>(v.id ? `/admin/automation-credentials/${v.id}` : "/admin/automation-credentials", { method: "POST", body: v.body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["automation-credentials"] }),
+  })
+}
+
+export const useDeleteCredential = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: string; force?: boolean }) =>
+      sdk.client.fetch(`/admin/automation-credentials/${v.id}${v.force ? "?force=true" : ""}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["automation-credentials"] }),
+  })
+}

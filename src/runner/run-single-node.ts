@@ -1,4 +1,5 @@
 import { MedusaContainer } from "@medusajs/framework/types"
+import { CredentialSession } from "../credentials"
 import { getNode } from "../nodes"
 import { AutomationGraph, AutomationNode, AutomationTrigger, NodeRun } from "../types"
 import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
@@ -82,8 +83,9 @@ export async function runSingleNode({
   const startedAt = new Date().toISOString()
   const base = { node_id: node.id, node_name: node.name, node_type: node.type, input: forLog(value), started_at: startedAt }
 
+  const session = new CredentialSession(container)
   try {
-    const context = buildExpressionContext({ trigger, automation, runId, now: new Date(), input: value, outputsByName })
+    const context = buildExpressionContext({ trigger, automation, runId, now: new Date(), input: value, outputsByName, credentials: await session.forSettings(node.parameters) })
     const parameters = resolveNodeParameters(definition, node.parameters ?? {}, context)
     const result = await definition.execute({
       evaluate: makeEvaluate(context),
@@ -95,22 +97,23 @@ export async function runSingleNode({
       automation: { id: automation.id, name: automation.name },
       run_id: runId,
       container,
+      credentials: session,
     })
     return {
-      node_run: {
+      node_run: session.redact({
         ...base,
-        status: "success",
+        status: "success" as const,
         output: forLog(result.output),
         branch: result.branch ?? "main",
         ...(result.logs?.length ? { logs: result.logs } : {}),
         finished_at: new Date().toISOString(),
-      },
+      }),
       input_source: source,
       ...(source === "last_run" && lastRun ? { from_run_id: lastRun.id } : {}),
     }
   } catch (error) {
     return {
-      node_run: { ...base, status: "failed", error: (error as Error)?.message ?? String(error), finished_at: new Date().toISOString() },
+      node_run: session.redact({ ...base, status: "failed" as const, error: (error as Error)?.message ?? String(error), finished_at: new Date().toISOString() }),
       input_source: source,
       ...(source === "last_run" && lastRun ? { from_run_id: lastRun.id } : {}),
     }

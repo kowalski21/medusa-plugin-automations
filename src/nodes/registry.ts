@@ -2,6 +2,7 @@ import { MedusaContainer } from "@medusajs/framework/types"
 import type { JsonSchema } from "../discovery/schema"
 import { AutomationTrigger } from "../types"
 import { workflowNodeFor } from "./builtin/workflow-node"
+import type { CredentialSession } from "../credentials"
 import type { OutputsFrom } from "./outputs"
 
 export type NodeExecuteArgs<TParameters = Record<string, any>> = {
@@ -14,6 +15,11 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
   /** The id of the run this node belongs to. */
   run_id?: string
   container: MedusaContainer
+  /**
+   * The credentials of this run: `get(name)` returns a stored credential's fields. Whatever it hands out
+   * is taken out of the run log. Not set when a node runs outside a run.
+   */
+  credentials?: CredentialSession
   /**
    * Aborted when the run is canceled (simple mode). A node that waits for something
    * slow should stop waiting when it fires.

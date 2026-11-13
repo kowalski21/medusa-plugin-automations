@@ -32,8 +32,10 @@ export function buildExpressionContext(args: {
   input: unknown
   /** Outputs of nodes that already ran, by node name. */
   outputsByName: Record<string, unknown>
+  /** The fields of the credentials the node's settings name, for `$credentials.Name.field`. */
+  credentials?: Record<string, Record<string, string>>
 }): ExpressionContext {
-  const { trigger, automation, runId, now, input, outputsByName } = args
+  const { trigger, automation, runId, now, input, outputsByName, credentials } = args
 
   return {
     $json: input,
@@ -41,6 +43,7 @@ export function buildExpressionContext(args: {
     $workflow: { id: automation.id, name: automation.name },
     $execution: { id: runId },
     $vars: automation.variables ?? {},
+    $credentials: credentials ?? {},
     $now: now.toISOString(),
     $today: now.toISOString().slice(0, 10),
     // `$('Node name').json` reads the latest output of an earlier node

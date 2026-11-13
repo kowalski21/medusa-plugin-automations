@@ -8,6 +8,7 @@ import {
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaWorkflow } from "@medusajs/framework/workflows-sdk"
 import { WorkflowManager } from "@medusajs/framework/orchestration"
+import { CredentialSession } from "../credentials"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
 import { notifyRunFailed } from "../failure-handler"
@@ -247,6 +248,8 @@ function buildNodeStep(
       }
 
       const automation = await service.retrieveAutomation(run.automation_id)
+      // the credentials this step uses; what they hold is kept out of the run log
+      const session = new CredentialSession(container)
       const startedAt = new Date().toISOString()
       const base = {
         node_id: node.id,
@@ -264,6 +267,7 @@ function buildNodeStep(
           now: new Date(run.started_at),
           input,
           outputsByName,
+          credentials: await session.forSettings(node.parameters),
         })
         const parameters = resolveNodeParameters(definition, node.parameters ?? {}, context)
         // a joining node is given everything that was delivered to it, in the order of the connections
@@ -284,6 +288,7 @@ function buildNodeStep(
           automation: { id: automation.id, name: automation.name },
           run_id: run.run_id,
           container,
+          credentials: session,
           durable: { run_id: run.run_id, node_id: node.id, attempt: attempt ?? 1 },
         }
 
@@ -292,7 +297,7 @@ function buildNodeStep(
           await recordNodeRun(
             service,
             run.run_id,
-            { ...base, status: "waiting", finished_at: startedAt, ...(pending ? { pending } : {}) },
+            session.redact({ ...base, status: "waiting", finished_at: startedAt, ...(pending ? { pending } : {}) }),
             { status: "waiting", waiting_until: resume_at, wait_step_id: stepName }
           )
           // Returning nothing parks the step until the wait is over.
@@ -302,14 +307,14 @@ function buildNodeStep(
         const result = await definition.execute(args)
         const branch = result.branch ?? "main"
 
-        await recordNodeRun(service, run.run_id, {
+        await recordNodeRun(service, run.run_id, session.redact({
           ...base,
           status: "success",
           output: forLog(result.output),
           branch,
           ...(result.logs?.length ? { logs: result.logs } : {}),
           finished_at: new Date().toISOString(),
-        })
+        }))
 
         return new StepResponse<DurableStepOutput, CompensationData>(
           { skipped: false, output: result.output, branch },
@@ -318,31 +323,33 @@ function buildNodeStep(
             input,
             output: result.output,
             compensation: result.compensation,
-            parameters: parameters as Record<string, any>,
+            // kept only for a node that can undo itself: the engine stores this, and the settings may hold a secret
+            parameters: (definition.compensate ? parameters : {}) as Record<string, any>,
             trigger: run.trigger,
             automation: { id: automation.id, name: automation.name },
           }
         )
       } catch (error) {
-        const message = (error as Error)?.message ?? String(error)
+        const message = session.redact((error as Error)?.message ?? String(error))
         const finalAttempt = attempt > maxRetries
 
         await recordNodeRun(
           service,
           run.run_id,
-          {
+          session.redact({
             ...base,
             status: "failed",
             error: message,
             finished_at: new Date().toISOString(),
-          },
+          }),
           { error: `Node "${node.name}" failed: ${message}` }
         )
         if (finalAttempt) {
           await failRun(service, run.run_id, `Node "${node.name}" failed: ${message}`, container)
         }
 
-        throw error
+        // the engine keeps the error, so it must not carry a secret
+        throw message === ((error as Error)?.message ?? String(error)) ? error : new Error(message)
       }
     },
     async (compensation: CompensationData | undefined, { container }) => {

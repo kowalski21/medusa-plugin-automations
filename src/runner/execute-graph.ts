@@ -1,4 +1,5 @@
 import { MedusaContainer } from "@medusajs/framework/types"
+import { CredentialSession } from "../credentials"
 import { EvaluationLimits } from "../expression"
 import { getNode } from "../nodes"
 import type { NodeExecuteArgs } from "../nodes/registry"
@@ -67,6 +68,9 @@ export async function executeGraph({
   isCanceled,
 }: ExecuteGraphInput): Promise<ExecuteGraphResult> {
   const nodeRuns: NodeRun[] = []
+  // the credentials this run uses; what they hold is kept out of the log
+  const session = new CredentialSession(container)
+  const redact = session.redact
 
   const controller = new AbortController()
   const canceledResult = (): ExecuteGraphResult => ({ status: "canceled", node_runs: nodeRuns, error: "Canceled" })
@@ -169,15 +173,6 @@ export async function executeGraph({
     const { node, input } = next
     const startedAt = new Date().toISOString()
 
-    const context = buildExpressionContext({
-      trigger,
-      automation,
-      runId,
-      now,
-      input,
-      outputsByName,
-    })
-
     try {
       if (node.pinned && trigger.type === "manual" && node.type !== TRIGGER_NODE_TYPE) {
         // a pinned node is not run: its sample stands in for the result
@@ -202,6 +197,15 @@ export async function executeGraph({
         continue
       }
 
+      const context = buildExpressionContext({
+        trigger,
+        automation,
+        runId,
+        now,
+        input,
+        outputsByName,
+        credentials: await session.forSettings(node.parameters),
+      })
       const definition = getNode(node.type)!
       const parameters = resolveNodeParameters(
         definition,
@@ -221,6 +225,7 @@ export async function executeGraph({
         evaluate: makeEvaluate(context, expressionLimits),
         state: states.get(node.id),
         signal: controller.signal,
+        credentials: session,
         ...(inputs ? { inputs } : {}),
       })
 
@@ -232,10 +237,10 @@ export async function executeGraph({
         node_name: node.name,
         node_type: node.type,
         status: "success",
-        input: forLog(input),
-        output: forLog(result.output),
+        input: redact(forLog(input)),
+        output: redact(forLog(result.output)),
         branch,
-        ...(result.logs?.length ? { logs: result.logs } : {}),
+        ...(result.logs?.length ? { logs: redact(result.logs) } : {}),
         started_at: startedAt,
         finished_at: new Date().toISOString(),
       })
@@ -261,8 +266,8 @@ export async function executeGraph({
         node_name: node.name,
         node_type: node.type,
         status: stopped ? "canceled" : "failed",
-        input: forLog(input),
-        error: stopped ? "Canceled while it was running" : message,
+        input: redact(forLog(input)),
+        error: stopped ? "Canceled while it was running" : redact(message),
         started_at: startedAt,
         finished_at: new Date().toISOString(),
       })
@@ -271,7 +276,7 @@ export async function executeGraph({
       return {
         status: "failed",
         node_runs: nodeRuns,
-        error: `Node "${node.name}" failed: ${message}`,
+        error: redact(`Node "${node.name}" failed: ${message}`),
       }
     }
   }

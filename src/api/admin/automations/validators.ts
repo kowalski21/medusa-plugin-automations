@@ -100,3 +100,23 @@ export const AdminBulkRuns = z.object({
   action: z.enum(["cancel", "delete"]),
   ids: z.array(z.string().min(1)).min(1).max(200),
 })
+
+const CredentialTypeEnum = z.enum(["bearer", "basic", "header", "query", "custom"])
+
+export type AdminCreateCredentialType = z.infer<typeof AdminCreateCredential>
+export const AdminCreateCredential = z.object({
+  name: z.string().min(1).max(64),
+  type: CredentialTypeEnum,
+  description: z.string().max(500).nullish(),
+  allowed_hosts: z.array(z.string()).max(50).nullish(),
+  values: z.record(z.string(), z.string()),
+})
+
+export type AdminUpdateCredentialType = z.infer<typeof AdminUpdateCredential>
+export const AdminUpdateCredential = z.object({
+  name: z.string().min(1).max(64).optional(),
+  description: z.string().max(500).nullish(),
+  allowed_hosts: z.array(z.string()).max(50).nullish(),
+  /** Fields to change. A field that is left out or empty keeps its value; for a custom credential `null` removes it. */
+  values: z.record(z.string(), z.string().nullable()).optional(),
+})

@@ -227,6 +227,10 @@ node fails the run. A run stops after 200 node executions.
 | `POST /admin/automations/:id/run` | Run now with `{ "data": ... }` |
 | `POST /admin/automations/:id/nodes/:node_id/run` | Run one node alone, for real, with no run record. Body (all optional): `parameters` (unsaved settings to try), `type` (for a node not saved yet), `input`. Returns `node_run`, `input_source` and `from_run_id` |
 | `GET /admin/automations/:id/runs` | Run history with the per-node log |
+| `GET /admin/automation-credentials` | The stored credentials with the automations that use each, never their secrets. See Credentials |
+| `POST /admin/automation-credentials` | Add one: `{ name, type, values, allowed_hosts?, description? }` |
+| `POST /admin/automation-credentials/:id` | Change it. A value that is left out or empty keeps what is stored; for a custom credential `null` removes a field |
+| `DELETE /admin/automation-credentials/:id` | Delete it. Refused while automations use it, unless `?force=true` |
 | `GET /admin/automation-nodes` | Available node types |
 | `GET /admin/automation-workflows` | Workflows found in the app (`q`, `source`, `category`) |
 | `GET /admin/automation-workflows/:id` | One workflow with its input and output as JSON Schema |
@@ -507,6 +511,42 @@ both send it.
   "approved" | "rejected", comment }` decides. It answers 400 if the run is not
   waiting for an approval any more (already decided, or timed out).
 
+### Credentials
+
+Logins for other services are stored once, encrypted, and nodes refer to them by name. The
+automation, its versions, exports, templates and run logs hold the name, never the secret, and the
+API never returns a secret. Manage them under **Automations > More > Credentials**.
+
+You need an encryption key on the server: set `AUTOMATIONS_ENCRYPTION_KEY` (a long random string,
+such as `openssl rand -hex 32`); without it `JWT_SECRET` is used. Values are encrypted with
+AES-256-GCM. **If the key is lost or changed, the stored credentials cannot be read** and must be
+entered again. Run `medusa db:migrate` once to create the table.
+
+| Type | Fields | What it does |
+|---|---|---|
+| Bearer token | `token` | `Authorization: Bearer <token>` |
+| Basic auth | `username`, `password` | `Authorization: Basic ...` |
+| Header | `name`, `value` | one header |
+| Query parameter | `name`, `value` | one URL parameter |
+| Custom | your own fields | only through `$credentials` |
+
+- **HTTP request** has a `credential` setting: pick the name and its login is added to the request.
+- **Any node** can read the fields in an expression: `={{ $credentials.Stripe.token }}` or
+  `={{ $credentials["My key"].value }}`. A node loads only the credentials its settings name.
+- **Sent only to these hosts.** Each credential can list hosts (`api.stripe.com`, `*.example.com`).
+  The `credential` setting of HTTP request refuses any other host. A credential without hosts can
+  go anywhere, and the page says so.
+- **Redaction.** Every secret a run loaded is replaced by `[credential]` in the node input, output,
+  logs and errors that are recorded for the run, so an API that echoes the token back does not leak it.
+- A credential that automations use cannot be renamed, and cannot be deleted without `force`. A node
+  whose credential is missing fails with a message saying where to add it.
+
+What this does not do: anyone who can edit automations can use any credential (there are no
+per-credential permissions yet), and an expression such as `$credentials.X.token` in a URL or body
+can send the secret anywhere, since only the `credential` setting is held to the allowed hosts. The
+`log` node prints to the server log as it is. Pinned outputs are stored as typed. In durable mode the
+workflow engine keeps each step's output, so do not output a secret from a node.
+
 ### Custom nodes
 
 ```ts
@@ -727,7 +767,7 @@ So every server and worker process must have every live version compiled:
 - In the flow editor: testing unsaved changes (a test run uses the saved
   version), cancelling a running test, and editing nested fields in the
   catalog without JSON
-- Per-permission access control on the admin routes
+- Per-permission access control on the admin routes, including who may use which credential
 
 ## Development
 

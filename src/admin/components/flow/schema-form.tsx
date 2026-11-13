@@ -1,7 +1,7 @@
 import { Plus, XMark } from "@medusajs/icons"
 import { Button, Input, Select, Switch, Text, Textarea } from "@medusajs/ui"
 import { useState } from "react"
-import type { JsonSchema } from "../../lib/api"
+import { useCredentials, type JsonSchema } from "../../lib/api"
 import { ExpressionInput } from "./expression-input"
 import {
   describe,
@@ -108,6 +108,24 @@ function JsonField({ value, onChange }: { value: unknown; onChange: Change }) {
   )
 }
 
+/** Picks one of the stored credentials by name. */
+function CredentialSelect({ value, onChange }: { value: string | undefined; onChange: (next: string | undefined) => void }) {
+  const { data } = useCredentials()
+  const names = (data?.credentials ?? []).map((c) => c.name)
+  const options = value && !names.includes(value) ? [...names, value] : names
+  return (
+    <Select size="small" value={value ?? NONE} onValueChange={(next) => onChange(next === NONE ? undefined : next)}>
+      <Select.Trigger><Select.Value placeholder={names.length ? "Choose a credential" : "No credentials yet"} /></Select.Trigger>
+      <Select.Content>
+        <Select.Item value={NONE}>—</Select.Item>
+        {options.map((name) => (
+          <Select.Item key={name} value={name}>{name}{names.includes(name) ? "" : " (missing)"}</Select.Item>
+        ))}
+      </Select.Content>
+    </Select>
+  )
+}
+
 /** One setting. Scalars get an `fx` switch to turn the value into an expression. */
 export function Field({ schema, definitions, value, onChange, label, required, depth = 0 }: FieldProps) {
   const { kind, schema: shape } = describe(schema, definitions)
@@ -135,7 +153,11 @@ export function Field({ schema, definitions, value, onChange, label, required, d
     const fx = scalar ? <FxButton active={false} onClick={() => onChange(toExpression(value))} /> : null
     switch (kind) {
       case "string":
-        control = (
+        control = shape["x-credential"] ? (
+          <Row fx={fx}>
+            <CredentialSelect value={typeof value === "string" ? value : undefined} onChange={onChange} />
+          </Row>
+        ) : (
           <Row fx={fx}>
             <Input size="small" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
           </Row>
