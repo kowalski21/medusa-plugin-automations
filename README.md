@@ -223,6 +223,15 @@ is `webhook`.
   returns its next five times. Run `medusa db:migrate` after upgrading: the
   automation table gains `trigger_cron`, `trigger_timezone` and `next_run_at`.
 
+### Run retention
+
+Runs pile up, so a nightly job (03:17) deletes finished runs (`success` or
+`failed`) that started more than 30 days ago, with their node logs. Runs that
+are `running` or `waiting` are never deleted. Set `AUTOMATIONS_RUN_RETENTION_DAYS`
+to change the period (a whole number of days), or to `0` or `off` to keep runs
+forever. One pass deletes at most 50,000 runs, so a large backlog is cleared over
+a few nights. Deleted runs cannot be brought back. The runs page shows the period.
+
 ### Retrying a failed run
 
 `POST /admin/automations/:id/runs/:run_id/retry` continues a failed run from the

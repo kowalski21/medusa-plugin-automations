@@ -4,6 +4,7 @@ import {
 } from "@medusajs/framework/http"
 import AutomationModuleService from "../../../modules/automation/service"
 import { AUTOMATION_MODULE } from "../../../types"
+import { retentionDays } from "../../../retention"
 import { parsePagination, parseRunFilters, searchPattern } from "../automations/helpers"
 
 /**
@@ -61,6 +62,8 @@ export const GET = async (
   res.json({
     runs: runs.map((run) => ({ ...run, automation_name: names.get(run.automation_id) ?? null })),
     count,
+    /** Finished runs older than this many days are deleted; null means they are kept. */
+    retention_days: retentionDays(),
     offset: skip,
     limit: take,
   })

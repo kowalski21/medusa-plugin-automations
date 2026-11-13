@@ -95,7 +95,7 @@ const RunsPage = () => {
     refetchInterval: (query) =>
       query.state.data?.runs.some((r) => r.status === "running" || r.status === "waiting") ? 3000 : false,
     queryFn: () =>
-      sdk.client.fetch<{ runs: RunRow[]; count: number }>("/admin/automation-runs", {
+      sdk.client.fetch<{ runs: RunRow[]; count: number; retention_days: number | null }>("/admin/automation-runs", {
         query: {
           limit: PAGE_SIZE,
           offset: page * PAGE_SIZE,
@@ -106,6 +106,7 @@ const RunsPage = () => {
       }),
   })
 
+  const retention = data?.retention_days
   const runs = data?.runs ?? []
   const count = data?.count ?? 0
   const pageCount = Math.max(1, Math.ceil(count / PAGE_SIZE))
@@ -133,7 +134,9 @@ const RunsPage = () => {
           </Link>
           <div>
             <Heading>Runs</Heading>
-            <Text size="small" className="text-ui-fg-subtle">Every run of every automation, newest first.</Text>
+            <Text size="small" className="text-ui-fg-subtle">Every run of every automation, newest first.
+              {retention ? ` Finished runs are deleted after ${retention} days.` : ""}
+            </Text>
           </div>
         </div>
       </div>
