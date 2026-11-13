@@ -59,6 +59,11 @@ medusaIntegrationTestRunner({
         const waiting = await status(a.id, started.id, "waiting")
         expect(waiting.node_runs.items[1]).toMatchObject({ status: "waiting", pending: { kind: "approval", title: "Refund #1042", message: "Check it" } })
 
+        // the automations list says what ran last and that a person is needed
+        const row = (await api.get("/admin/automations?limit=100", adminHeaders)).data.automations.find((x: any) => x.id === a.id)
+        expect(row).toMatchObject({ awaiting_approval: 1, waiting_runs: 1, last_run: { id: started.id, status: "waiting" } })
+        expect(row.last_run.node_runs).toBeUndefined()
+
         const listed = (await pending()).filter((p: any) => p.run_id === started.id)
         expect(listed).toEqual([expect.objectContaining({ automation_id: a.id, automation_name: "Approval", node_name: "Approve refund", title: "Refund #1042", input: { order: "#1042" } })])
 

@@ -83,6 +83,7 @@ const STATE_STYLE: Record<NodeState, { border: string; badge: string | null; gly
   success: { border: "var(--tag-green-icon, #10b981)", badge: "var(--tag-green-icon, #10b981)", glyph: "✓", label: "Succeeded" },
   failed: { border: "var(--tag-red-icon, #ef4444)", badge: "var(--tag-red-icon, #ef4444)", glyph: "✕", label: "Failed" },
   waiting: { border: "var(--tag-orange-icon, #f59e0b)", badge: "var(--tag-orange-icon, #f59e0b)", glyph: "…", label: "Waiting" },
+  canceled: { border: "var(--border-strong, #a1a1aa)", badge: "var(--fg-muted, #a1a1aa)", glyph: "■", label: "Canceled" },
   skipped: { border: "var(--border-base, #e4e4e7)", badge: null, glyph: "", label: "Did not run" },
 }
 

@@ -25,8 +25,11 @@ function useCreateFromFile() {
   })
 }
 
-/** "Import": pick an exported automation file. */
-export function ImportAutomation() {
+/**
+ * Picking an exported automation file. `input` is a hidden file input to render once and
+ * `pick()` opens the file chooser, so a menu item or a button can start it.
+ */
+export function useImportFile() {
   const input = useRef<HTMLInputElement>(null)
   const create = useCreateFromFile()
 
@@ -40,8 +43,10 @@ export function ImportAutomation() {
     create.mutate(parsed.file)
   }
 
-  return (
-    <>
+  return {
+    isPending: create.isPending,
+    pick: () => input.current?.click(),
+    input: (
       <input
         ref={input}
         type="file"
@@ -52,23 +57,29 @@ export function ImportAutomation() {
           event.target.value = ""
         }}
       />
-      <Button size="small" variant="secondary" isLoading={create.isPending} onClick={() => input.current?.click()}>
+    ),
+  }
+}
+
+/** "Import": pick an exported automation file. */
+export function ImportAutomation() {
+  const { input, pick, isPending } = useImportFile()
+  return (
+    <>
+      {input}
+      <Button size="small" variant="secondary" isLoading={isPending} onClick={pick}>
         Import
       </Button>
     </>
   )
 }
 
-/** "Templates": starting points to create an automation from. */
-export function TemplatePicker() {
-  const [open, setOpen] = useState(false)
+/** The templates to start from. Controlled, so a menu item can open it. */
+export function TemplateDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const create = useCreateFromFile()
 
   return (
-    <Drawer open={open} onOpenChange={setOpen}>
-      <Drawer.Trigger asChild>
-        <Button size="small" variant="secondary">Templates</Button>
-      </Drawer.Trigger>
+    <Drawer open={open} onOpenChange={onOpenChange}>
       <Drawer.Content>
         <Drawer.Header>
           <Drawer.Title>Templates</Drawer.Title>
@@ -95,7 +106,7 @@ export function TemplatePicker() {
                 size="small"
                 variant="secondary"
                 disabled={create.isPending}
-                onClick={() => create.mutate(template.file, { onSuccess: () => setOpen(false) })}
+                onClick={() => create.mutate(template.file, { onSuccess: () => onOpenChange(false) })}
               >
                 Use
               </Button>
@@ -104,5 +115,16 @@ export function TemplatePicker() {
         </Drawer.Body>
       </Drawer.Content>
     </Drawer>
+  )
+}
+
+/** "Templates": starting points to create an automation from. */
+export function TemplatePicker() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button size="small" variant="secondary" onClick={() => setOpen(true)}>Templates</Button>
+      <TemplateDrawer open={open} onOpenChange={setOpen} />
+    </>
   )
 }

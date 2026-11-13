@@ -6,6 +6,7 @@ export type NodeState =
   | "success"
   | "failed"
   | "waiting"
+  | "canceled"
   /** A run is selected and this node did not run in it. */
   | "skipped"
 

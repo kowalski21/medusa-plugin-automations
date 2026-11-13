@@ -32,6 +32,10 @@ export async function resumeWaitingRun(
   const engine = container.resolve(Modules.WORKFLOW_ENGINE)
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
 
+  // a run that was canceled (or already resumed) since it was listed stays as it is
+  const current = await service.retrieveAutomationRun(run.id)
+  if (current.status !== "waiting") return false
+
   const stepId = run.wait_step_id
   const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
   const waiting = items.find((item) => item.status === "waiting")

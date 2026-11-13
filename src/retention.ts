@@ -37,7 +37,7 @@ export async function deleteOldRuns(
   let deleted = 0
   while (deleted < MAX_PER_PASS) {
     const old = await service.listAutomationRuns(
-      { status: ["success", "failed"], created_at: { $lt: cutoff } },
+      { status: ["success", "failed", "canceled"], created_at: { $lt: cutoff } },
       { select: ["id"], take: batch, order: { created_at: "ASC" } }
     )
     if (!old.length) break

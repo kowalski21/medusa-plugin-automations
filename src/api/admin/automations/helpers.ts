@@ -131,7 +131,7 @@ export function parseFilters(query: Record<string, unknown>): Record<string, unk
   return filters
 }
 
-const RUN_STATUSES = ["running", "waiting", "success", "failed"]
+const RUN_STATUSES = ["running", "waiting", "success", "failed", "canceled"]
 
 const asDate = (value: unknown): Date | null => {
   if (typeof value !== "string" || !value.trim()) return null

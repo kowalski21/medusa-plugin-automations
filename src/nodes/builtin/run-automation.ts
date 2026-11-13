@@ -55,7 +55,7 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
     if (for_each === true && wait === false) problems.push("parameters.wait: for each needs to wait for the results")
     return problems
   },
-  execute: async ({ parameters, input, trigger, automation, run_id, container }) => {
+  execute: async ({ parameters, input, trigger, automation, run_id, container, signal }) => {
     const childId = parameters.automation_id
     if (!childId || typeof childId !== "string") {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "run_automation: automation_id is required")
@@ -90,7 +90,7 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
       parent: { automation_id: automation.id, run_id, chain },
     }
     // loaded here because the durable runner itself loads the node registry
-    const { startAutomationRun } = require("../../durable") as typeof import("../../durable")
+    const { startAutomationRun, cancelRun } = require("../../durable") as typeof import("../../durable")
     const start = (data: unknown) =>
       startAutomationRun({ container, automationId: childId, trigger: { ...baseTrigger, data } })
 
@@ -104,6 +104,7 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
 
     /** Starts one run and waits for it; returns its result or throws why it did not succeed. */
     const runAndWait = async (data: unknown) => {
+      if (signal?.aborted) throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, "run_automation: canceled")
       const started = await start(data)
       const deadline = Date.now() + seconds * 1000
 
@@ -117,9 +118,17 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
           )
         }
         await sleep(POLL_MS)
+        // stopping this run stops the one it waits for
+        if (signal?.aborted || (run_id && (await service.retrieveAutomationRun(run_id)).status === "canceled")) {
+          await cancelRun(container, started.run_id).catch(() => undefined)
+          throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, `run_automation: canceled while "${child.name}" (run ${started.run_id}) was running`)
+        }
         run = await service.retrieveAutomationRun(started.run_id)
       }
 
+      if (run.status === "canceled") {
+        throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, `run_automation: "${child.name}" (run ${run.id}) was canceled`)
+      }
       if (run.status !== "success") {
         throw new MedusaError(
           MedusaError.Types.UNEXPECTED_STATE,

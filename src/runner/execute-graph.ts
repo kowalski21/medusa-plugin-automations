@@ -26,10 +26,15 @@ export type ExecuteGraphInput = {
    * on from the node that failed.
    */
   resume?: NodeRun[]
+  /**
+   * Asked about once a second while the run goes on. When it answers true the run stops:
+   * the node that is running is told through `signal`, and no further node starts.
+   */
+  isCanceled?: () => Promise<boolean>
 }
 
 export type ExecuteGraphResult = {
-  status: "success" | "failed"
+  status: "success" | "failed" | "canceled"
   node_runs: NodeRun[]
   error?: string
 }
@@ -59,8 +64,34 @@ export async function executeGraph({
   maxNodeExecutions = DEFAULT_MAX_NODE_EXECUTIONS,
   expressionLimits,
   resume,
+  isCanceled,
 }: ExecuteGraphInput): Promise<ExecuteGraphResult> {
   const nodeRuns: NodeRun[] = []
+
+  const controller = new AbortController()
+  const canceledResult = (): ExecuteGraphResult => ({ status: "canceled", node_runs: nodeRuns, error: "Canceled" })
+  let watching = false
+  const watcher = isCanceled
+    ? setInterval(async () => {
+        if (watching || controller.signal.aborted) return
+        watching = true
+        try {
+          if (await isCanceled()) controller.abort()
+        } catch {
+          // the next tick asks again
+        } finally {
+          watching = false
+        }
+      }, 1000)
+    : undefined
+  watcher?.unref?.()
+  try {
+    return await runGraph()
+  } finally {
+    if (watcher) clearInterval(watcher)
+  }
+
+  async function runGraph(): Promise<ExecuteGraphResult> {
 
   const problems = validateGraph(graph, { mode: "simple", checkParameters: false })
   if (problems.length) {
@@ -108,6 +139,7 @@ export async function executeGraph({
   }
 
   for (;;) {
+    if (controller.signal.aborted) return canceledResult()
     let next = queue.shift()
     let inputs: NodeExecuteArgs["inputs"]
 
@@ -188,6 +220,7 @@ export async function executeGraph({
         container,
         evaluate: makeEvaluate(context, expressionLimits),
         state: states.get(node.id),
+        signal: controller.signal,
         ...(inputs ? { inputs } : {}),
       })
 
@@ -221,18 +254,20 @@ export async function executeGraph({
       }
     } catch (error) {
       const message = (error as Error)?.message ?? String(error)
+      const stopped = controller.signal.aborted
 
       nodeRuns.push({
         node_id: node.id,
         node_name: node.name,
         node_type: node.type,
-        status: "failed",
+        status: stopped ? "canceled" : "failed",
         input: forLog(input),
-        error: message,
+        error: stopped ? "Canceled while it was running" : message,
         started_at: startedAt,
         finished_at: new Date().toISOString(),
       })
 
+      if (stopped) return canceledResult()
       return {
         status: "failed",
         node_runs: nodeRuns,
@@ -242,6 +277,7 @@ export async function executeGraph({
   }
 
   return { status: "success", node_runs: nodeRuns }
+  }
 }
 
 /** A recorded value that was cut short or could not be stored cannot stand in for the real one. */

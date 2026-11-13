@@ -372,6 +372,32 @@ export const useRetryRun = (id: string) => {
   })
 }
 
+const refreshRuns = (client: ReturnType<typeof useQueryClient>) => {
+  for (const key of ["automation-runs", "automation-runs-all", "automation-run", "automation-approvals", "automations"]) {
+    client.invalidateQueries({ queryKey: [key] })
+  }
+}
+
+/** Stops a run that is running or waiting. Nothing it did is undone. */
+export const useCancelRun = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { automationId: string; runId: string }) =>
+      sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${v.automationId}/runs/${v.runId}/cancel`, { method: "POST", body: {} }),
+    onSuccess: () => refreshRuns(client),
+  })
+}
+
+/** Stops or deletes several runs; runs that do not fit the action are skipped. */
+export const useBulkRuns = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { action: "cancel" | "delete"; ids: string[] }) =>
+      sdk.client.fetch<{ action: string; done: number; skipped: number }>("/admin/automation-runs/bulk", { method: "POST", body: v }),
+    onSuccess: () => refreshRuns(client),
+  })
+}
+
 /** One run with its node log; used to open a run that is older than the ones the page lists. */
 export const useAutomationRun = (id: string, runId: string | undefined) =>
   useQuery({

@@ -166,7 +166,7 @@ async function failRun(
   container: MedusaContainer
 ) {
   const run = await service.retrieveAutomationRun(runId)
-  if (run.status === "success" || run.status === "failed") {
+  if (run.status === "success" || run.status === "failed" || run.status === "canceled") {
     return
   }
 
@@ -207,6 +207,11 @@ function buildNodeStep(
       const service: AutomationModuleService =
         container.resolve(AUTOMATION_MODULE)
       const { run, ups } = data
+
+      // a canceled run does not start anything more
+      if ((await service.retrieveAutomationRun(run.run_id)).status === "canceled") {
+        return new StepResponse<DurableStepOutput, CompensationData>({ skipped: true })
+      }
 
       // A node runs when an incoming connection was followed by its source.
       let input: unknown
@@ -413,7 +418,7 @@ export function compileDurableWorkflow(
         container.resolve(AUTOMATION_MODULE)
       const run = await service.retrieveAutomationRun(data.run.run_id)
 
-      if (run.status !== "failed") {
+      if (run.status !== "failed" && run.status !== "canceled") {
         await service.updateAutomationRuns({
           id: run.id,
           status: "success",

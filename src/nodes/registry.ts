@@ -14,6 +14,11 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
   /** The id of the run this node belongs to. */
   run_id?: string
   container: MedusaContainer
+  /**
+   * Aborted when the run is canceled (simple mode). A node that waits for something
+   * slow should stop waiting when it fires.
+   */
+  signal?: AbortSignal
   /** Set in durable mode only. `attempt` starts at 1 and grows on retries. */
   durable?: { run_id: string; node_id: string; attempt: number }
   /**

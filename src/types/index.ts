@@ -7,7 +7,7 @@ export const DURABLE_WORKFLOW_PREFIX = "automation-"
 
 export type AutomationTriggerType = "manual" | "event" | "webhook" | "cron"
 
-export type AutomationRunStatus = "running" | "waiting" | "success" | "failed"
+export type AutomationRunStatus = "running" | "waiting" | "success" | "failed" | "canceled"
 
 /**
  * `simple` interprets the graph inside one workflow step. `durable` compiles
@@ -85,7 +85,7 @@ export type NodeRun = {
   node_id: string
   node_name: string
   node_type: string
-  status: "success" | "failed" | "waiting"
+  status: "success" | "failed" | "waiting" | "canceled"
   input: unknown
   output?: unknown
   branch?: string

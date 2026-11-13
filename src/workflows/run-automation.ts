@@ -77,23 +77,30 @@ export const runAutomationStep = createStep(
       },
       runId: run.id,
       container,
+      // a stop request marks the run canceled; the executor notices within a second
+      isCanceled: async () => (await service.retrieveAutomationRun(run.id)).status === "canceled",
     })
+
+    // a stop that came in while the last node ran still counts
+    const canceled =
+      result.status === "canceled" || (await service.retrieveAutomationRun(run.id)).status === "canceled"
+    const status = canceled ? "canceled" : result.status
 
     await service.updateAutomationRuns({
       id: run.id,
-      status: result.status,
+      status,
       node_runs: { items: result.node_runs },
-      error: result.error ?? null,
+      error: canceled ? "Canceled" : result.error ?? null,
       finished_at: new Date(),
     })
 
-    if (result.status === "failed") {
+    if (status === "failed") {
       await notifyRunFailed(container, run.id)
     }
 
     const output: RunAutomationOutput = {
       run_id: run.id,
-      status: result.status,
+      status,
       error: result.error,
     }
 

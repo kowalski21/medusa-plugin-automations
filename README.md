@@ -216,8 +216,10 @@ node fails the run. A run stops after 200 node executions.
 | Route | Purpose |
 |---|---|
 | `GET /admin/automations` | List (`limit`, `offset`, `q`, `trigger_type` (manual, event, webhook, cron), `status` = `active`/`inactive`, `in_progress=true`), each with `running_runs` and `waiting_runs` |
-| `GET /admin/automation-runs` | Runs of every automation, newest first (`limit`, `offset`, `status` = running/waiting/success/failed, `from`, `to` as ISO dates or times, `automation_id`, `q` matching the automation's name, the run id or the error). Each run has `automation_name`; the node log is left out |
+| `GET /admin/automation-runs` | Runs of every automation, newest first (`limit`, `offset`, `status` = running/waiting/success/failed/canceled, `from`, `to` as ISO dates or times, `automation_id`, `q` matching the automation's name, the run id or the error). Each run has `automation_name`; the node log is left out |
 | `GET /admin/automations/:id/runs/:run_id` | One run with its node log |
+| `POST /admin/automations/:id/runs/:run_id/cancel` | Stop a run that is running or waiting (400 if it already finished). See Stopping a run |
+| `POST /admin/automation-runs/bulk` | `{ action: "cancel" \| "delete", ids }` (at most 200): stops the runs that are in flight, or deletes the finished ones. Answers `{ done, skipped }` |
 | `POST /admin/automations` | Create |
 | `GET /admin/automations/:id` | Retrieve |
 | `POST /admin/automations/:id` | Update |
@@ -326,6 +328,26 @@ are `running` or `waiting` are never deleted. Set `AUTOMATIONS_RUN_RETENTION_DAY
 to change the period (a whole number of days), or to `0` or `off` to keep runs
 forever. One pass deletes at most 50,000 runs, so a large backlog is cleared over
 a few nights. Deleted runs cannot be brought back. The runs page shows the period.
+
+### Stopping a run
+
+A run that is running or waiting can be stopped: **Stop run** in the editor, **Stop** on a row of
+the Runs page (or tick several rows and use **Stop N** / **Delete N**), or `POST
+/admin/automations/:id/runs/:run_id/cancel`. The run gets the status `canceled` (the Runs page has a
+filter for it), keeps its log up to that point and is never resumed. **Nothing is rolled back**: what
+its nodes already did stays done, and the failure-handler automation does not start, because a stop is
+not a failure.
+
+- **Simple runs** stop where they are. The executor looks for a stop request once a second, cuts off
+  the HTTP request a node is waiting on and starts no other node. A node that is in the middle of
+  something else (a database write, a workflow) finishes it first, then the run stops. The node that
+  was interrupted shows as canceled in the log.
+- **Durable runs** stop at the next step: steps that have not started skip themselves. A run that is
+  parked on a Wait or a Human approval is stopped at once, and its approval leaves the Approvals page.
+- A run that waits for another with **Run automation** stops that one too, within a second.
+- A webhook caller that was waiting for an answer gets 409 `{ run_id, status: "canceled" }`.
+- Canceled runs are deleted by retention like other finished runs.
+- Run `medusa db:migrate` after upgrading: the allowed run statuses gain `canceled`.
 
 ### Retrying a failed run
 

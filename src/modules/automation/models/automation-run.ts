@@ -3,7 +3,7 @@ import Automation from "./automation"
 
 const AutomationRun = model.define("automation_run", {
   id: model.id({ prefix: "autorun" }).primaryKey(),
-  status: model.enum(["running", "waiting", "success", "failed"]).default("running"),
+  status: model.enum(["running", "waiting", "success", "failed", "canceled"]).default("running"),
   /** `AutomationTrigger`: what started the run. */
   trigger: model.json(),
   /** `{ items: NodeRun[] }`: one entry per executed node, in order. */

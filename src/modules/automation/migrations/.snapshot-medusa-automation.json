@@ -424,7 +424,8 @@
             "running",
             "waiting",
             "success",
-            "failed"
+            "failed",
+            "canceled"
           ],
           "mappedType": "enum"
         },

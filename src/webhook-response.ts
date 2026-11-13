@@ -37,6 +37,9 @@ export async function replyForRun(
     if (run.status === "failed") {
       return { status: 500, headers: {}, body: { run_id: run.id, status: "failed", error: run.error ?? "The automation failed" } }
     }
+    if (run.status === "canceled") {
+      return { status: 409, headers: {}, body: { run_id: run.id, status: "canceled" } }
+    }
     if (run.status === "success") {
       return { status: 200, headers: {}, body: { run_id: run.id, status: "success" } }
     }

@@ -23,6 +23,7 @@ import {
   useAutomationRun,
   useRestoreVersion,
   useNodeTypes,
+  useCancelRun,
   useRetryRun,
   useSaveAutomation,
   useWorkflowCatalog,
@@ -58,7 +59,7 @@ const isTyping = (target: EventTarget | null) =>
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || Boolean(target.closest(".cm-editor")))
 
 const runColor = (status: string) =>
-  status === "success" ? "green" : status === "failed" ? "red" : "orange"
+  status === "success" ? "green" : status === "failed" ? "red" : status === "canceled" ? "grey" : "orange"
 
 const AutomationPage = () => {
   const { id = "" } = useParams()
@@ -350,6 +351,9 @@ const AutomationPage = () => {
   // Retry: continues a failed simple-mode run from the node that failed. Durable runs are rolled
   // back when they fail, so there is nothing to continue from.
   const retry = useRetryRun(id)
+  const stop = useCancelRun()
+  const confirm = usePrompt()
+  const canStop = !editing && (run?.status === "running" || run?.status === "waiting")
   const runItems = run?.node_runs?.items ?? []
   const canRetry =
     !editing &&
@@ -564,6 +568,28 @@ const AutomationPage = () => {
             </Select.Content>
               </Select>
             </div>
+            {canStop && (
+              <Button
+                size="small"
+                variant="danger"
+                isLoading={stop.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Stop this run?",
+                    description: "It stops where it is. What its nodes already did is not undone.",
+                    confirmText: "Stop run",
+                    cancelText: "Keep running",
+                  })
+                  if (ok)
+                    stop.mutate(
+                      { automationId: id, runId: run!.id },
+                      { onSuccess: () => toast.success("Run stopped"), onError: (error) => toast.error((error as Error).message) }
+                    )
+                }}
+              >
+                Stop run
+              </Button>
+            )}
             {canRetry && (
               <Button
                 size="small"
@@ -594,6 +620,9 @@ const AutomationPage = () => {
             <Button size="small" variant={panel === "history" ? "primary" : "secondary"} onClick={() => { setPanel((p) => (p === "history" ? null : "history")); setSelectedId(null) }}>
               History
             </Button>
+            <Link to={`/automations/runs?automation=${id}`}>
+              <Button size="small" variant="secondary">All runs</Button>
+            </Link>
             <TriggerSettings automation={a} />
             <Button size="small" variant="secondary" isLoading={duplicating} onClick={() => duplicateAutomation(a)}>Duplicate</Button>
             <Button size="small" variant="secondary" onClick={() => downloadJson(fileNameFor(a.name), toFile(a, savedLayout(a), savedNotes(a)))}>Export</Button>

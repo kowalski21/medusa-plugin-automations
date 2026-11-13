@@ -94,3 +94,9 @@ export const AdminDecideApproval = z.object({
   decision: z.enum(["approved", "rejected"]),
   comment: z.string().max(2000).nullish(),
 })
+
+export type AdminBulkRunsType = z.infer<typeof AdminBulkRuns>
+export const AdminBulkRuns = z.object({
+  action: z.enum(["cancel", "delete"]),
+  ids: z.array(z.string().min(1)).min(1).max(200),
+})

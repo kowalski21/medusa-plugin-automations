@@ -3,7 +3,7 @@ import type { AutomationRun } from "../../lib/api"
 import { duration } from "../../lib/run-status"
 import { Countdown } from "./countdown"
 
-const COLOR = { success: "green", failed: "red", waiting: "orange" } as const
+const COLOR = { success: "green", failed: "red", waiting: "orange", canceled: "grey" } as const
 
 const preview = (value: unknown, max = 90) => {
   if (value === undefined) return ""
@@ -26,7 +26,7 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
     <div style={{ display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 24px", flexWrap: "wrap" }}>
         <Text size="small" weight="plus">Run log</Text>
-        <StatusBadge color={run.status === "success" ? "green" : run.status === "failed" ? "red" : "orange"}>
+        <StatusBadge color={run.status === "success" ? "green" : run.status === "failed" ? "red" : run.status === "canceled" ? "grey" : "orange"}>
           {run.status}
         </StatusBadge>
         <Text size="xsmall" className="text-ui-fg-subtle">
@@ -42,7 +42,7 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
       </div>
 
       {run.error && (
-        <Text size="small" className="text-ui-fg-error" style={{ padding: "0 24px 8px", wordBreak: "break-word" }}>
+        <Text size="small" className={run.status === "canceled" ? "text-ui-fg-subtle" : "text-ui-fg-error"} style={{ padding: "0 24px 8px", wordBreak: "break-word" }}>
           {run.error}
         </Text>
       )}

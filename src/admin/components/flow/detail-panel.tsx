@@ -12,6 +12,7 @@ const COLOR: Record<NodeState, "green" | "red" | "orange" | "grey"> = {
   success: "green",
   failed: "red",
   waiting: "orange",
+  canceled: "grey",
   skipped: "grey",
 }
 
@@ -20,6 +21,7 @@ const LABEL: Record<NodeState, string> = {
   success: "Succeeded",
   failed: "Failed",
   waiting: "Waiting",
+  canceled: "Canceled",
   skipped: "Did not run in this run",
 }
 
@@ -216,7 +218,7 @@ export function RunSummary({ automation, run, switching, onSwitchMode }: RunProp
         <>
           <Section title="Selected run">
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <StatusBadge color={run.status === "success" ? "green" : run.status === "failed" ? "red" : "orange"}>
+              <StatusBadge color={run.status === "success" ? "green" : run.status === "failed" ? "red" : run.status === "canceled" ? "grey" : "orange"}>
                 {run.status}
               </StatusBadge>
               <Badge size="2xsmall">{run.execution_mode}{run.version ? ` · v${run.version}` : ""}</Badge>
@@ -228,7 +230,7 @@ export function RunSummary({ automation, run, switching, onSwitchMode }: RunProp
               </Text>
             )}
             {run.error && (
-              <Text size="small" className="text-ui-fg-error" style={{ wordBreak: "break-word" }}>{run.error}</Text>
+              <Text size="small" className={run.status === "canceled" ? "text-ui-fg-subtle" : "text-ui-fg-error"} style={{ wordBreak: "break-word" }}>{run.error}</Text>
             )}
           </Section>
           <Section title="Trigger data"><Json value={run.trigger?.data} /></Section>

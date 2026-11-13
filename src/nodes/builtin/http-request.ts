@@ -120,7 +120,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
       fail_on_error_status: { type: "boolean", description: "Fail the node on a non-2xx response. Defaults to true." },
     },
   },
-  execute: async ({ parameters }) => {
+  execute: async ({ parameters, signal }) => {
     if (!parameters.url || typeof parameters.url !== "string") {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
@@ -171,7 +171,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
       // A redirect could point at an internal address; it is returned to the
       // automation as a 3xx response instead of being followed.
       redirect: "manual",
-      signal: AbortSignal.timeout(timeout),
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(timeout), signal]) : AbortSignal.timeout(timeout),
     })
 
     const text = await readBody(response)

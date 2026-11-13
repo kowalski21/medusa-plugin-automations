@@ -51,22 +51,39 @@ export const GET = async (
   const unfinished = automations.length
     ? await service.listAutomationRuns(
         { automation_id: automations.map((a) => a.id), status: ["running", "waiting"] },
-        { select: ["id", "automation_id", "status"], take: 5000 }
+        { select: ["id", "automation_id", "status", "node_runs"], take: 5000 }
       )
     : []
-  const tally = new Map<string, { running_runs: number; waiting_runs: number }>()
+  const tally = new Map<string, { running_runs: number; waiting_runs: number; awaiting_approval: number }>()
   for (const run of unfinished) {
-    const entry = tally.get(run.automation_id) ?? { running_runs: 0, waiting_runs: 0 }
-    if (run.status === "waiting") entry.waiting_runs += 1
-    else entry.running_runs += 1
+    const entry = tally.get(run.automation_id) ?? { running_runs: 0, waiting_runs: 0, awaiting_approval: 0 }
+    if (run.status === "waiting") {
+      entry.waiting_runs += 1
+      const items = ((run.node_runs as { items?: { status: string; pending?: { kind: string } }[] } | null)?.items ?? [])
+      if (items.some((item) => item.status === "waiting" && item.pending?.kind === "approval")) entry.awaiting_approval += 1
+    } else entry.running_runs += 1
     tally.set(run.automation_id, entry)
   }
+
+  // the newest run of each, without its node log
+  const latest = new Map<string, unknown>()
+  await Promise.all(
+    automations.map(async (automation) => {
+      const [run] = await service.listAutomationRuns(
+        { automation_id: automation.id },
+        { select: ["id", "status", "error", "created_at", "finished_at"], take: 1, order: { created_at: "DESC" } }
+      )
+      latest.set(automation.id, run ?? null)
+    })
+  )
 
   res.json({
     automations: automations.map((automation) => ({
       ...automation,
       running_runs: tally.get(automation.id)?.running_runs ?? 0,
       waiting_runs: tally.get(automation.id)?.waiting_runs ?? 0,
+      awaiting_approval: tally.get(automation.id)?.awaiting_approval ?? 0,
+      last_run: latest.get(automation.id) ?? null,
     })),
     count,
     offset: skip,

@@ -4,6 +4,7 @@ import {
 } from "@medusajs/framework/http"
 import { AdminUpdateWorkflowOverride } from "./admin/automation-workflows/validators"
 import {
+  AdminBulkRuns,
   AdminCreateAutomation,
   AdminDecideApproval,
   AdminRunAutomation,
@@ -37,6 +38,11 @@ export default defineMiddlewares({
       method: ["POST"],
       matcher: "/admin/automations/:id/nodes/:nodeId/run",
       middlewares: [validateAndTransformBody(AdminRunNode)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automation-runs/bulk",
+      middlewares: [validateAndTransformBody(AdminBulkRuns)],
     },
     {
       method: ["POST"],
