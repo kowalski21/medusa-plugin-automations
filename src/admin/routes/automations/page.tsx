@@ -17,6 +17,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { CreateAutomation } from "../../components/create-automation"
+import { ImportAutomation, TemplatePicker } from "../../components/import-automation"
 import { sdk } from "../../lib/sdk"
 
 type Automation = {
@@ -201,6 +202,8 @@ const AutomationsPage = () => {
           <Link to="/automations/catalog">
             <Button size="small" variant="secondary">Workflow catalog</Button>
           </Link>
+          <ImportAutomation />
+          <TemplatePicker />
           <CreateAutomation />
         </div>
       </div>

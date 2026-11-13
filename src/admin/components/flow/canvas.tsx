@@ -2,24 +2,31 @@ import {
   Background,
   Controls,
   MarkerType,
+  MiniMap,
+  Panel,
   ReactFlow,
+  SelectionMode,
   useReactFlow,
+  useStore,
   type Connection,
   type Edge,
   type NodeChange,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Button } from "@medusajs/ui"
 import type { NodeRun } from "../../../types"
+import { isNoteId, NOTE_STYLE, type Note } from "../../lib/notes"
 import type { Automation, NodeTypeInfo, WorkflowInfo } from "../../lib/api"
 import { outputsOf } from "../../../nodes/outputs"
 import { TRIGGER_TYPE } from "../../lib/graph-edit"
 import { edgeKey, layoutGraph } from "../../lib/layout"
 import { inFlight, latestByNode, nodeState, runCounts, wasTaken } from "../../lib/run-status"
 import { FLOW_CSS, FlowEdge } from "./flow-edge"
-import { CardNode, NodeCard, describeNode, describeTrigger } from "./node-card"
+import { CardNode, NodeCard, describeNode, describeTrigger, kindColor } from "./node-card"
+import { NoteCard, type NoteNode } from "./note-card"
 
-const nodeTypes = { automation: NodeCard }
+const nodeTypes = { automation: NodeCard, note: NoteCard }
 const edgeTypes = { flow: FlowEdge }
 
 export const PALETTE_MIME = "application/x-automation-node"
@@ -34,6 +41,14 @@ export type EditHandlers = {
   onDeleteConnections: (keys: string[]) => void
   /** A palette item was dropped; the position is in canvas coordinates. */
   onDrop: (item: { type: string; label: string }, position: { x: number; y: number }) => void
+  /** A drag (or a resize) of nodes or notes is about to change them; the point to undo back to. */
+  onDragStart: () => void
+  onAddNote: (position: { x: number; y: number }) => void
+  onNoteChange: (id: string, patch: Partial<Omit<Note, "id">>) => void
+  onUndo: () => void
+  onRedo: () => void
+  canUndo: boolean
+  canRedo: boolean
 }
 
 type Props = {
@@ -42,8 +57,10 @@ type Props = {
   nodeRuns?: NodeRun[]
   nodeInfo: Map<string, NodeTypeInfo>
   workflowInfo: Map<string, WorkflowInfo>
-  selectedId: string | null
-  onSelect: (id: string | null) => void
+  /** Ids of the selected nodes and notes. */
+  selectedIds: string[]
+  onSelectIds: (ids: string[]) => void
+  notes?: Note[]
   /** Saved positions; nodes without one are laid out automatically. */
   positions?: Positions
   /** Problems from the server, by node id. */
@@ -63,8 +80,9 @@ export function AutomationCanvas({
   nodeRuns,
   nodeInfo,
   workflowInfo,
-  selectedId,
-  onSelect,
+  selectedIds,
+  onSelectIds,
+  notes,
   positions,
   errors,
   edit,
@@ -73,6 +91,9 @@ export function AutomationCanvas({
 }: Props) {
   const { graph } = automation
   const flow = useReactFlow()
+  const chosen = useMemo(() => new Set(selectedIds), [selectedIds])
+  const paneWidth = useStore((s) => s.width)
+  const paneHeight = useStore((s) => s.height)
 
   // bring a newly added node into view
   const nodeCount = useRef(graph.nodes.length)
@@ -102,9 +123,29 @@ export function AutomationCanvas({
     [runStatus, latest, graph]
   )
 
-  const nodes = useMemo<CardNode[]>(
+  const noteNodes = useMemo<NoteNode[]>(
     () =>
-      graph.nodes.map((node) => {
+      (notes ?? []).map((note) => ({
+        id: note.id,
+        type: "note",
+        position: { x: note.x, y: note.y },
+        width: note.w,
+        height: note.h,
+        zIndex: -1,
+        selected: Boolean(edit) && chosen.has(note.id),
+        selectable: Boolean(edit),
+        draggable: Boolean(edit),
+        connectable: false,
+        deletable: Boolean(edit),
+        data: { note, editable: Boolean(edit), onChange: (patch) => edit?.onNoteChange(note.id, patch) },
+      })),
+    [notes, edit, chosen]
+  )
+
+  const nodes = useMemo<(CardNode | NoteNode)[]>(
+    () => [
+      ...noteNodes,
+      ...graph.nodes.map((node): CardNode => {
         const workflow = workflowInfo.get(node.type)
         const info = nodeInfo.get(node.type)
         return {
@@ -114,7 +155,7 @@ export function AutomationCanvas({
           // keep what the canvas measured, so rebuilding the cards never hides them
           measured: flow.getInternalNode(node.id)?.measured,
           // the canvas is controlled: Delete only removes nodes it is told are selected
-          selected: Boolean(edit) && node.id === selectedId,
+          selected: Boolean(edit) && chosen.has(node.id),
           draggable: Boolean(edit),
           connectable: Boolean(edit),
           deletable: node.type !== TRIGGER_TYPE,
@@ -128,7 +169,7 @@ export function AutomationCanvas({
             canRollback: Boolean(workflow?.can_rollback),
             runs: counts?.get(node.id) ?? 0,
             durable: automation.execution_mode === "durable",
-            selected: node.id === selectedId,
+            selected: chosen.has(node.id),
             errors: errors?.get(node.id),
             editable: Boolean(edit),
             waitingUntil: runStatus === "waiting" ? waitingUntil : null,
@@ -136,7 +177,8 @@ export function AutomationCanvas({
           },
         }
       }),
-    [graph, layout, positions, latest, counts, nodeInfo, workflowInfo, selectedId, errors, edit, automation.execution_mode, live, flow, runStatus, waitingUntil]
+    ],
+    [graph, layout, positions, latest, counts, nodeInfo, workflowInfo, chosen, noteNodes, errors, edit, automation.execution_mode, live, flow, runStatus, waitingUntil]
   )
 
   const edges = useMemo<Edge[]>(
@@ -184,13 +226,22 @@ export function AutomationCanvas({
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
+      let selection: Set<string> | null = null
       for (const change of changes) {
         if (change.type === "position" && change.position) {
           edit?.onMove(change.id, change.position)
+        } else if (change.type === "select") {
+          selection ??= new Set(selectedIds)
+          if (change.selected) selection.add(change.id)
+          else selection.delete(change.id)
+        } else if (change.type === "dimensions" && change.setAttributes && change.dimensions && isNoteId(change.id)) {
+          // a note was resized by its handles
+          edit?.onNoteChange(change.id, { w: Math.round(change.dimensions.width), h: Math.round(change.dimensions.height) })
         }
       }
+      if (selection) onSelectIds([...selection])
     },
-    [edit]
+    [edit, selectedIds, onSelectIds]
   )
 
   const onConnect = useCallback(
@@ -218,6 +269,9 @@ export function AutomationCanvas({
       edgesFocusable={Boolean(edit)}
       deleteKeyCode={edit ? ["Backspace", "Delete"] : null}
       onNodesChange={edit ? onNodesChange : undefined}
+      onNodeDragStart={edit ? () => edit.onDragStart() : undefined}
+      selectionKeyCode={edit ? "Shift" : null}
+      selectionMode={SelectionMode.Partial}
       onConnect={edit ? onConnect : undefined}
       onNodesDelete={edit ? (deleted) => edit.onDeleteNodes(deleted.map((n) => n.id)) : undefined}
       onEdgesDelete={edit ? (deleted) => edit.onDeleteConnections(deleted.map((e) => e.id)) : undefined}
@@ -247,13 +301,46 @@ export function AutomationCanvas({
       fitView
       fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
       minZoom={0.2}
-      onEdgeClick={edit ? (_, edge) => { setSelectedEdge(edge.id); onSelect(null) } : undefined}
-      onNodeClick={(_, node) => { setSelectedEdge(null); onSelect(node.id) }}
-      onPaneClick={() => { setSelectedEdge(null); onSelect(null) }}
+      onEdgeClick={edit ? (_, edge) => { setSelectedEdge(edge.id); onSelectIds([]) } : undefined}
+      onNodeClick={(event, node) => {
+        setSelectedEdge(null)
+        // clicking with Shift, Ctrl or Cmd adds to the selection, which the canvas reports itself
+        if (!(event.shiftKey || event.metaKey || event.ctrlKey) && !isNoteId(node.id)) onSelectIds([node.id])
+        else if (!edit && !isNoteId(node.id)) onSelectIds([node.id])
+      }}
+      onPaneClick={() => { setSelectedEdge(null); onSelectIds([]) }}
     >
       <style>{FLOW_CSS}</style>
       <Background />
       <Controls showInteractive={false} />
+      <MiniMap
+        pannable
+        zoomable
+        nodeStrokeWidth={2}
+        nodeColor={(node) =>
+          node.type === "note"
+            ? NOTE_STYLE[(node.data as { note: Note }).note.color].dot
+            : kindColor((node.data as { node: { type: string } }).node.type)
+        }
+        style={{ width: 150, height: 100 }}
+      />
+      {edit && (
+        <Panel position="top-left" style={{ display: "flex", gap: 6 }}>
+          <Button size="small" variant="secondary" disabled={!edit.canUndo} onClick={edit.onUndo} title="Undo (Ctrl/Cmd+Z)">Undo</Button>
+          <Button size="small" variant="secondary" disabled={!edit.canRedo} onClick={edit.onRedo} title="Redo (Shift+Ctrl/Cmd+Z)">Redo</Button>
+          <Button
+            size="small"
+            variant="secondary"
+            title="Add a sticky note"
+            onClick={() => {
+              const { x, y, zoom } = flow.getViewport()
+              edit.onAddNote({ x: (-x + paneWidth / 2) / zoom - 110, y: (-y + paneHeight / 2) / zoom - 70 })
+            }}
+          >
+            Add note
+          </Button>
+        </Panel>
+      )}
     </ReactFlow>
   )
 }

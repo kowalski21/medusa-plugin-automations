@@ -2,7 +2,7 @@ import { ChevronLeft } from "@medusajs/icons"
 import { Badge, Button, Container, Heading, Select, StatusBadge, Text, toast, usePrompt } from "@medusajs/ui"
 import { useQueryClient } from "@tanstack/react-query"
 import { ReactFlowProvider } from "@xyflow/react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { sdk } from "../../../lib/sdk"
 import { AutomationCanvas, type EditHandlers, type Positions } from "../../../components/flow/canvas"
@@ -40,8 +40,21 @@ import {
 import { NODE_WIDTH, X_GAP, layoutGraph } from "../../../lib/layout"
 import type { AutomationGraph } from "../../../../types"
 import { latestByNode, nodeState } from "../../../lib/run-status"
+import { copySelection, parseClipboard, pasteInto, type ClipboardPayload } from "../../../lib/clipboard"
+import { downloadJson } from "../../../lib/download"
+import { EditHistory } from "../../../lib/edit-history"
+import { fileNameFor, toCreateBody, toFile } from "../../../lib/automation-file"
+import { isNoteId, newNote, savedNotes, type Note } from "../../../lib/notes"
+
+type Snapshot = { graph: AutomationGraph; positions: Positions; notes: Note[] }
+const PASTE_STEP = 48
 
 const NO_RUN = "none"
+
+/** True when the key or clipboard event belongs to a text field, which keeps its own undo and copy. */
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || Boolean(target.closest(".cm-editor")))
 
 const runColor = (status: string) =>
   status === "success" ? "green" : status === "failed" ? "red" : "orange"
@@ -60,6 +73,24 @@ const AutomationPage = () => {
   const queryClient = useQueryClient()
   const prompt = usePrompt()
   const [deleting, setDeleting] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
+  const duplicateAutomation = async (source: NonNullable<typeof automation.data>["automation"]) => {
+    setDuplicating(true)
+    try {
+      const file = toFile(source, savedLayout(source), savedNotes(source))
+      const created = await sdk.client.fetch<{ automation: { id: string } }>("/admin/automations", {
+        method: "POST",
+        body: { ...toCreateBody(file, `${source.name} (copy)`), error_automation_id: source.error_automation_id ?? undefined },
+      })
+      queryClient.invalidateQueries({ queryKey: ["automations"] })
+      toast.success("Duplicated. The copy is inactive")
+      navigate(`/automations/${created.automation.id}`)
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setDuplicating(false)
+    }
+  }
   const deleteAutomation = async (name: string) => {
     const confirmed = await prompt({
       title: "Delete automation",
@@ -84,10 +115,14 @@ const AutomationPage = () => {
   // ?run=<id> (from the runs page) opens that run; ?run=active opens the newest unfinished one
   const runParam = searchParams.get("run")
   const [choice, setChoice] = useState<string | undefined>(runParam && runParam !== "active" ? runParam : undefined)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // nodes and sticky notes can be selected together; the side panel follows a single node
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const selectedId = selectedIds.length === 1 && !isNoteId(selectedIds[0]) ? selectedIds[0] : null
+  const setSelectedId = useCallback((id: string | null) => setSelectedIds(id ? [id] : []), [])
   // while editing, the changes live here until they are saved
   const [draft, setDraft] = useState<AutomationGraph | null>(null)
   const [draftPositions, setDraftPositions] = useState<Positions>({})
+  const [draftNotes, setDraftNotes] = useState<Note[]>([])
   const [problems, setProblems] = useState<GraphProblems | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
@@ -126,12 +161,147 @@ const AutomationPage = () => {
     return () => window.removeEventListener("beforeunload", warn)
   }, [unsaved])
 
+  // undo and redo: each step is a snapshot of the graph, the positions and the notes
+  const [history] = useState(() => new EditHistory<Snapshot>())
+  const [, bumpHistory] = useState(0)
+  const live = useRef<Snapshot | null>(null)
+  live.current = draft ? { graph: draft, positions: draftPositions, notes: draftNotes } : null
+  const selectedRef = useRef<string[]>([])
+  selectedRef.current = selectedIds
+  const pastes = useRef(0)
+
+  const checkpoint = useCallback(
+    (key?: string) => {
+      if (live.current) {
+        history.checkpoint(live.current, key)
+        bumpHistory((n) => n + 1)
+      }
+    },
+    [history]
+  )
+  const applySnapshot = useCallback((snapshot: Snapshot) => {
+    setDraft(snapshot.graph)
+    setDraftPositions(snapshot.positions)
+    setDraftNotes(snapshot.notes)
+    setMoved(true)
+    const there = new Set([...snapshot.graph.nodes.map((n) => n.id), ...snapshot.notes.map((n) => n.id)])
+    setSelectedIds((ids) => ids.filter((id) => there.has(id)))
+    bumpHistory((n) => n + 1)
+  }, [])
+  const undo = useCallback(() => {
+    const previous = live.current && history.undo(live.current)
+    if (previous) applySnapshot(previous)
+  }, [history, applySnapshot])
+  const redo = useCallback(() => {
+    const next = live.current && history.redo(live.current)
+    if (next) applySnapshot(next)
+  }, [history, applySnapshot])
+
+  const pasteFrom = useCallback(
+    (payload: ClipboardPayload, offset: number) => {
+      if (!live.current) return
+      checkpoint()
+      const result = pasteInto(live.current.graph, live.current.positions, live.current.notes, payload, { x: offset, y: offset })
+      setDraft(result.graph)
+      setDraftPositions(result.positions)
+      setDraftNotes(result.notes)
+      setSelectedIds(result.pasted)
+      setMoved(true)
+    },
+    [checkpoint]
+  )
+  const deleteSelection = useCallback(
+    (ids: string[]) => {
+      checkpoint("delete")
+      setDraft((prev) => (prev ? removeNodes(prev, ids.filter((id) => !isNoteId(id))) : prev))
+      setDraftNotes((prev) => prev.filter((n) => !ids.includes(n.id)))
+      setSelectedIds((current) => current.filter((id) => !ids.includes(id)))
+      setMoved(true)
+    },
+    [checkpoint]
+  )
+
+  // keyboard: undo, redo, duplicate, select all; copy, cut and paste go through the clipboard events
+  const keys = useRef<Record<string, (event: any) => void>>({})
+  keys.current = {
+    keydown: (event: KeyboardEvent) => {
+      if (isTyping(event.target) || !(event.metaKey || event.ctrlKey)) return
+      const key = event.key.toLowerCase()
+      if (key === "z") {
+        event.preventDefault()
+        event.shiftKey ? redo() : undo()
+      } else if (key === "y") {
+        event.preventDefault()
+        redo()
+      } else if (key === "d" && live.current) {
+        const payload = copySelection(live.current.graph, live.current.positions, live.current.notes, selectedRef.current)
+        if (payload) {
+          event.preventDefault()
+          pasteFrom(payload, PASTE_STEP)
+        }
+      } else if (key === "a" && live.current) {
+        event.preventDefault()
+        setSelectedIds([...live.current.graph.nodes.map((n) => n.id), ...live.current.notes.map((n) => n.id)])
+      }
+    },
+    copy: (event: ClipboardEvent) => copyOrCut(event, false),
+    cut: (event: ClipboardEvent) => copyOrCut(event, true),
+    paste: (event: ClipboardEvent) => {
+      if (isTyping(event.target)) return
+      const payload = parseClipboard(event.clipboardData?.getData("text/plain") ?? "")
+      if (!payload) return
+      event.preventDefault()
+      pastes.current += 1
+      pasteFrom(payload, PASTE_STEP * pastes.current)
+    },
+  }
+  const copyOrCut = (event: ClipboardEvent, cut: boolean) => {
+    if (isTyping(event.target) || !live.current || window.getSelection()?.toString()) return
+    const payload = copySelection(live.current.graph, live.current.positions, live.current.notes, selectedRef.current)
+    if (!payload) return
+    event.clipboardData?.setData("text/plain", JSON.stringify(payload))
+    event.preventDefault()
+    pastes.current = 0
+    if (cut) deleteSelection(selectedRef.current)
+  }
+  const isEditing = draft !== null
+  useEffect(() => {
+    if (!isEditing) return
+    const names = ["keydown", "copy", "cut", "paste"] as const
+    const listeners = names.map((name) => [name, (event: Event) => keys.current[name](event)] as const)
+    for (const [name, listener] of listeners) document.addEventListener(name, listener)
+    return () => {
+      for (const [name, listener] of listeners) document.removeEventListener(name, listener)
+    }
+  }, [isEditing])
+
   const handlers = useMemo<EditHandlers>(
     () => ({
       onMove: (nodeId, position) => {
         setMoved(true)
-        setDraftPositions((prev) => ({ ...prev, [nodeId]: position }))
+        if (isNoteId(nodeId)) {
+          setDraftNotes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, x: position.x, y: position.y } : n)))
+        } else {
+          setDraftPositions((prev) => ({ ...prev, [nodeId]: position }))
+        }
       },
+      onDragStart: () => checkpoint(),
+      onAddNote: (position) => {
+        checkpoint()
+        const note = newNote(position)
+        setDraftNotes((prev) => [...prev, note])
+        setSelectedIds([note.id])
+        setMoved(true)
+      },
+      onNoteChange: (id, patch) => {
+        checkpoint(`note:${id}:${Object.keys(patch).join(",")}`)
+        setMoved(true)
+        setDraftNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch } : n)))
+      },
+      onUndo: undo,
+      onRedo: redo,
+      canUndo: history.canUndo,
+      canRedo: history.canRedo,
       onConnect: (connection) =>
         setDraft((prev) => {
           if (!prev) return prev
@@ -141,14 +311,16 @@ const AutomationPage = () => {
             return prev
           }
           setNotice(null)
+          checkpoint()
           return addConnection(prev, connection)
         }),
-      onDeleteNodes: (ids) => {
-        setDraft((prev) => (prev ? removeNodes(prev, ids) : prev))
-        setSelectedId((current) => (current && ids.includes(current) ? null : current))
+      onDeleteNodes: deleteSelection,
+      onDeleteConnections: (keys) => {
+        checkpoint("delete")
+        setDraft((prev) => (prev ? removeConnections(prev, keys) : prev))
       },
-      onDeleteConnections: (keys) => setDraft((prev) => (prev ? removeConnections(prev, keys) : prev)),
       onDrop: (item, position) => {
+        checkpoint()
         setDraft((prev) => {
           if (!prev) return prev
           const added = addNode(prev, item)
@@ -158,7 +330,7 @@ const AutomationPage = () => {
         })
       },
     }),
-    []
+    [checkpoint, deleteSelection, undo, redo, history.canUndo, history.canRedo]
   )
 
   // a run chosen from the runs page may be older than the ones listed here
@@ -266,8 +438,11 @@ const AutomationPage = () => {
       if (known.has(nodeId)) placed[nodeId] = position
     }
     setMoved(false)
+    history.clear()
+    pastes.current = 0
     setDraft(structuredClone(a.graph))
     setDraftPositions(placed)
+    setDraftNotes(savedNotes(a))
     setProblems(null)
     setNotice(null)
     setSelectedId(null)
@@ -277,7 +452,9 @@ const AutomationPage = () => {
 
   const stopEditing = () => {
     setMoved(false)
+    history.clear()
     setDraft(null)
+    setDraftNotes([])
     setProblems(null)
     setNotice(null)
     setSelectedId(null)
@@ -313,7 +490,7 @@ const AutomationPage = () => {
       if (position) layout[node.id] = { x: Math.round(position.x), y: Math.round(position.y) }
     }
     save.mutate(
-      { graph: changed ? draft : undefined, layout, metadata: a.metadata },
+      { graph: changed ? draft : undefined, layout, metadata: { ...(a.metadata ?? {}), notes: draftNotes.map((n) => ({ ...n, x: Math.round(n.x), y: Math.round(n.y) })) } },
       {
         onSuccess: stopEditing,
         onError: (error) => setProblems(splitProblems((error as Error).message, draft)),
@@ -326,6 +503,7 @@ const AutomationPage = () => {
     // new nodes go to the right of everything already placed
     const xs = draft.nodes.map((n) => draftPositions[n.id]?.x ?? 0)
     const anchor = selectedId ? draftPositions[selectedId] : undefined
+    checkpoint()
     const added = addNode(draft, item)
     setDraft(added.graph)
     setDraftPositions((prev) => ({
@@ -350,8 +528,8 @@ const AutomationPage = () => {
 
         {editing ? (
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-            <Text size="small" className="text-ui-fg-subtle">{changed ? "Unsaved changes" : "No changes"}</Text>
-            <Button size="small" variant="secondary" onClick={() => setDraftPositions(layoutGraph(draft!).positions)}>
+            <Text size="small" className="text-ui-fg-subtle">{unsaved ? "Unsaved changes" : "No changes"}</Text>
+            <Button size="small" variant="secondary" onClick={() => { checkpoint(); setMoved(true); setDraftPositions(layoutGraph(draft!).positions) }}>
               Auto layout
             </Button>
             <Button size="small" variant="secondary" onClick={cancelEditing} disabled={save.isPending}>Cancel</Button>
@@ -413,6 +591,8 @@ const AutomationPage = () => {
               History
             </Button>
             <TriggerSettings automation={a} />
+            <Button size="small" variant="secondary" isLoading={duplicating} onClick={() => duplicateAutomation(a)}>Duplicate</Button>
+            <Button size="small" variant="secondary" onClick={() => downloadJson(fileNameFor(a.name), toFile(a, savedLayout(a), savedNotes(a)))}>Export</Button>
             <Button size="small" variant="secondary" onClick={startEditing}>Edit</Button>
             <Button size="small" variant="danger" isLoading={deleting} onClick={() => deleteAutomation(a.name)}>Delete</Button>
           </div>
@@ -493,8 +673,9 @@ const AutomationPage = () => {
               nodeRuns={editing ? undefined : overlayRun ? shownItems : undefined}
               nodeInfo={nodeInfo}
               workflowInfo={workflowInfo}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
+              selectedIds={selectedIds}
+              onSelectIds={setSelectedIds}
+              notes={editing ? draftNotes : savedNotes(a)}
               positions={editing ? draftPositions : savedLayout(a)}
               errors={problems?.byNode}
               edit={editing ? handlers : undefined}
@@ -518,13 +699,27 @@ const AutomationPage = () => {
                 automationId={a.id}
                 onSwitchDurable={() => switchMode("durable")}
                 switching={switching}
-                onChange={(patch) => setDraft((prev) => (prev ? updateNode(prev, selectedNode.id, patch) : prev))}
+                onChange={(patch) => {
+                  checkpoint(`edit:${selectedNode.id}`)
+                  setDraft((prev) => (prev ? updateNode(prev, selectedNode.id, patch) : prev))
+                }}
                 onDelete={() => handlers.onDeleteNodes([selectedNode.id])}
               />
+            ) : selectedIds.length > 1 ? (
+              <Text size="small" className="text-ui-fg-subtle">
+                {selectedIds.length} items selected. Drag to move them together, press Backspace to delete them, or
+                use Ctrl/Cmd+C and Ctrl/Cmd+V to copy them here or into another automation. Ctrl/Cmd+D duplicates them.
+              </Text>
+            ) : selectedIds.length === 1 ? (
+              <Text size="small" className="text-ui-fg-subtle">
+                A sticky note. Type in it, pick a colour, drag its corners to resize it. Notes are for people:
+                runs ignore them.
+              </Text>
             ) : (
               <Text size="small" className="text-ui-fg-subtle">
                 Select a node to edit it. Drag from a node's right dot to another node to connect them; select a
                 connection or node and press Backspace to delete it, or hover a connection and press its ×.
+                Hold Shift and drag to select several, Ctrl/Cmd+Z undoes, Ctrl/Cmd+C and V copy and paste.
               </Text>
             )
           ) : selectedId ? (

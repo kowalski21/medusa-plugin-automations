@@ -1,0 +1,169 @@
+import { FILE_FORMAT, type AutomationFile } from "./automation-file"
+import { NOTE_PREFIX } from "./notes"
+
+export type Template = {
+  id: string
+  title: string
+  summary: string
+  file: AutomationFile
+}
+
+const trigger = { id: "trigger", name: "Trigger", type: "trigger" }
+const note = (n: number, x: number, y: number, text: string, color: "yellow" | "blue" = "yellow") =>
+  ({ id: `${NOTE_PREFIX}tpl${n}`, x, y, w: 260, h: 110, text, color }) as const
+
+const step = 192
+const at = (column: number, row = 0) => ({ x: column * step, y: row * 130 })
+
+/**
+ * Starting points. They use only built-in nodes, are created inactive, and
+ * every value that needs changing is said so in a note on the canvas.
+ */
+export const TEMPLATES: Template[] = [
+  {
+    id: "tag-new-customers",
+    title: "Tag new customers",
+    summary: "When a customer is created, add a metadata key to them.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Tag new customers",
+      description: "Marks every new customer with where they came from.",
+      trigger_type: "event",
+      trigger_event: "customer.created",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          {
+            id: "tag",
+            name: "Tag customer",
+            type: "metadata",
+            parameters: { operation: "set", entity: "customer", id: "={{ $json.id }}", values: { source: "signup" } },
+          },
+        ],
+        connections: [{ source: "trigger", target: "tag" }],
+      },
+      layout: { trigger: at(0), tag: at(1) },
+      notes: [note(1, 0, 150, "Change the key and value to whatever you want stored on the customer.")],
+    },
+  },
+  {
+    id: "notify-on-order",
+    title: "Send a message when an order is placed",
+    summary: "Posts a short message about every new order to a URL, such as a chat webhook.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Order placed: send a message",
+      trigger_type: "event",
+      trigger_event: "order.placed",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          { id: "message", name: "Build message", type: "set", parameters: { values: { text: "=New order {{ $json.id }}" } } },
+          {
+            id: "send",
+            name: "Send message",
+            type: "http_request",
+            parameters: { url: "https://hooks.example.com/replace-me", method: "POST", body: "={{ $json }}" },
+          },
+        ],
+        connections: [
+          { source: "trigger", target: "message" },
+          { source: "message", target: "send" },
+        ],
+      },
+      layout: { trigger: at(0), message: at(1), send: at(2) },
+      notes: [note(1, step * 1.2, 150, "Replace the URL in “Send message” with your chat or webhook address. The automation is created inactive.", "blue")],
+    },
+  },
+  {
+    id: "uptime-check",
+    title: "Check a URL every hour",
+    summary: "Calls a URL on a schedule and fails the run when it does not answer, so the failure handler can alert you.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Hourly uptime check",
+      trigger_type: "cron",
+      trigger_cron: "0 * * * *",
+      trigger_timezone: "UTC",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          {
+            id: "check",
+            name: "Call the URL",
+            type: "http_request",
+            parameters: { url: "https://example.com/health", method: "GET", timeout_ms: 10000 },
+          },
+          { id: "ok", name: "Log result", type: "log", parameters: { label: "Responded" } },
+        ],
+        connections: [
+          { source: "trigger", target: "check" },
+          { source: "check", target: "ok" },
+        ],
+      },
+      layout: { trigger: at(0), check: at(1), ok: at(2) },
+      notes: [
+        note(1, step, 150, "Put your own address in “Call the URL”. A non-2xx answer fails the run; set a failure handler on this automation to be told."),
+      ],
+    },
+  },
+  {
+    id: "route-by-condition",
+    title: "Do one thing or another",
+    summary: "An If node that sends data down a true or a false path, with a fail on the false one.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Route by condition",
+      trigger_type: "manual",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          { id: "check", name: "Is it big?", type: "if", parameters: { condition: "={{ $json.amount > 100 }}" } },
+          { id: "big", name: "Big", type: "log", parameters: { label: "Big amount" } },
+          { id: "small", name: "Too small", type: "stop", parameters: { fail: true, message: "The amount is too small" } },
+        ],
+        connections: [
+          { source: "trigger", target: "check" },
+          { source: "check", target: "big", output: "true" },
+          { source: "check", target: "small", output: "false" },
+        ],
+      },
+      layout: { trigger: at(0), check: at(1), big: at(2, -0.6), small: at(2, 0.6) },
+      notes: [note(1, 0, 190, "Run it with {\"amount\": 250} from Test run, then with {\"amount\": 5}. Change the condition to what you need.")],
+    },
+  },
+  {
+    id: "follow-up-later",
+    title: "Follow up a day later",
+    summary: "Waits a day after an order, then runs a step. Durable, so the wait survives restarts.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Order follow-up",
+      trigger_type: "event",
+      trigger_event: "order.placed",
+      execution_mode: "durable",
+      graph: {
+        nodes: [
+          trigger,
+          { id: "wait", name: "Wait a day", type: "wait", parameters: { seconds: 86400 } },
+          { id: "follow_up", name: "Follow up", type: "log", parameters: { label: "Time to follow up on order" } },
+        ],
+        connections: [
+          { source: "trigger", target: "wait" },
+          { source: "wait", target: "follow_up" },
+        ],
+      },
+      layout: { trigger: at(0), wait: at(1), follow_up: at(2) },
+      notes: [note(1, step, 150, "Replace “Follow up” with what should happen after the wait: an HTTP call, an event, a workflow.", "blue")],
+    },
+  },
+]

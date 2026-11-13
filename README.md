@@ -116,6 +116,38 @@ Notes:
   first.
 - Editing hides the run overlay.
 
+### Editing tools
+
+- **Undo and redo** (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z or Ctrl/Cmd+Y, or the buttons on the canvas): up to 100 steps in
+  one editing session. Typing in a field and dragging count as one step each.
+- **Multi-select**: Shift+drag a box, or Ctrl/Cmd+click to add to the selection; Ctrl/Cmd+A selects everything.
+  Selected items move and delete together.
+- **Copy, cut, paste and duplicate** (Ctrl/Cmd+C, X, V and D). The copy goes on the system clipboard as JSON, so
+  you can paste into another automation, even in another browser tab. The trigger is never copied. Pasted nodes get
+  new ids and names ("Fetch 2"), and the connections between the pasted nodes are kept. Expressions that name a
+  node (`$('Fetch')`) still name the original, so check them.
+- **Minimap** in the corner of the canvas, in both viewing and editing.
+- **Sticky notes**: *Add note* puts a free text box on the canvas, with a colour and a resizable size. Notes are
+  saved with the automation's metadata (`metadata.notes`) and are not part of the graph: runs, versions and
+  validation never see them, and saving only notes does not create a new version.
+
+### Duplicate, export, import and templates
+
+- **Duplicate** (on the automation page) creates an inactive copy named "… (copy)", keeping its failure handler.
+- **Export** downloads `<name>.automation.json`:
+
+  ```json
+  { "format": "medusa-automation", "version": 1, "name": "…", "trigger_type": "event",
+    "trigger_event": "order.placed", "execution_mode": "simple", "variables": {},
+    "graph": { "nodes": [], "connections": [] }, "layout": {}, "notes": [] }
+  ```
+
+  It has no id, webhook token, active state or failure handler: those belong to one install.
+- **Import** (on the list) reads such a file and creates a new, inactive automation. The server validates it like
+  any other, so a file that uses a node this install does not have is refused with the reason.
+- **Templates** (on the list) are ready-made files made of built-in nodes only, created inactive, each with a note
+  on the canvas that says what to change. They live in `src/admin/lib/templates.ts`.
+
 ## Install
 
 ```ts

@@ -64,6 +64,9 @@ const kindOf = (type: string): Kind => {
   return "workflow"
 }
 
+/** The colour of a kind of node, for the minimap. */
+export const kindColor = (type: string) => KIND_STYLE[kindOf(type)].color
+
 const STATE_STYLE: Record<NodeState, { border: string; badge: string | null; glyph: string; label: string | null }> = {
   idle: { border: "var(--border-base, #e4e4e7)", badge: null, glyph: "", label: null },
   success: { border: "var(--tag-green-icon, #10b981)", badge: "var(--tag-green-icon, #10b981)", glyph: "✓", label: "Succeeded" },
