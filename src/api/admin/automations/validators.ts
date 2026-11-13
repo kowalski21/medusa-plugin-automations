@@ -1,0 +1,54 @@
+import { z } from "@medusajs/framework/zod"
+
+const AutomationNode = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  type: z.string().min(1),
+  parameters: z.record(z.string(), z.unknown()).optional(),
+  options: z
+    .object({
+      max_retries: z.number().int().min(0).max(10).optional(),
+      retry_interval: z.number().int().min(1).max(3600).optional(),
+      timeout_seconds: z.number().int().min(1).max(3600).optional(),
+    })
+    .optional(),
+})
+
+const AutomationConnection = z.object({
+  source: z.string().min(1),
+  target: z.string().min(1),
+  output: z.string().min(1).optional(),
+})
+
+const AutomationGraph = z.object({
+  nodes: z.array(AutomationNode).max(200),
+  connections: z.array(AutomationConnection).max(1000),
+})
+
+const TriggerType = z.enum(["manual", "event", "webhook", "cron"])
+const ExecutionMode = z.enum(["simple", "durable"])
+
+export type AdminCreateAutomationType = z.infer<typeof AdminCreateAutomation>
+export const AdminCreateAutomation = z.object({
+  name: z.string().min(1),
+  description: z.string().nullish(),
+  is_active: z.boolean().optional(),
+  trigger_type: TriggerType.optional(),
+  execution_mode: ExecutionMode.optional(),
+  trigger_event: z.string().min(1).nullish(),
+  trigger_cron: z.string().min(1).nullish(),
+  error_automation_id: z.string().min(1).nullish(),
+  trigger_timezone: z.string().min(1).nullish(),
+  graph: AutomationGraph.optional(),
+  variables: z.record(z.string(), z.unknown()).nullish(),
+  metadata: z.record(z.string(), z.unknown()).nullish(),
+})
+
+export type AdminUpdateAutomationType = z.infer<typeof AdminUpdateAutomation>
+export const AdminUpdateAutomation = AdminCreateAutomation.partial()
+
+export type AdminRunAutomationType = z.infer<typeof AdminRunAutomation>
+export const AdminRunAutomation = z.object({
+  /** Passed to the automation as the trigger data. */
+  data: z.unknown().optional(),
+})

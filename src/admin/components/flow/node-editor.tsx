@@ -1,0 +1,283 @@
+import { Button, Input, Label, Text, Textarea } from "@medusajs/ui"
+import { useMemo, useState } from "react"
+import type { AutomationGraph, AutomationNode, AutomationTrigger, NodeRun } from "../../../types"
+import { useWorkflowDetail, useWorkflowOutputs, type JsonSchema, type NodeTypeInfo } from "../../lib/api"
+import { buildScope } from "../../lib/expression-scope"
+import { ExpressionScopeContext } from "./expression-input"
+import { AutomationPicker } from "./automation-picker"
+import { SchemaForm } from "./schema-form"
+import { SchemaOutline } from "./schema-outline"
+import { WorkflowPicker } from "./workflow-picker"
+
+type Props = {
+  node: AutomationNode
+  /** The graph being edited, to find what flows into this node. */
+  graph: AutomationGraph
+  /** The selected run, for real values in suggestions and previews. */
+  run?: { trigger: AutomationTrigger; node_runs?: { items: NodeRun[] } }
+  variables?: Record<string, unknown> | null
+  nodeInfo: Map<string, NodeTypeInfo>
+  durable: boolean
+  problems?: string[]
+  /** The automation being edited, so it is left out of the Run automation list. */
+  automationId?: string
+  /** Offered next to a "needs execution_mode durable" problem. */
+  onSwitchDurable?: () => void
+  switching?: boolean
+  onChange: (patch: Partial<Omit<AutomationNode, "id">>) => void
+  onDelete?: () => void
+}
+
+const OPTIONS = [
+  { key: "max_retries", label: "Retries", hint: "0 to 10", min: 0, max: 10 },
+  { key: "retry_interval", label: "Retry interval (s)", hint: "1 to 3600", min: 1, max: 3600 },
+  { key: "timeout_seconds", label: "Timeout (s)", hint: "1 to 3600", min: 1, max: 3600 },
+] as const
+
+function JsonSettings({ node, onChange }: Pick<Props, "node" | "onChange">) {
+  const [text, setText] = useState(() => JSON.stringify(node.parameters ?? {}, null, 2))
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <>
+      <Textarea
+        rows={12}
+        value={text}
+        spellCheck={false}
+        style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
+        onChange={(e) => {
+          setText(e.target.value)
+          try {
+            const parsed = JSON.parse(e.target.value || "{}")
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error("Settings must be an object")
+            }
+            setError(null)
+            onChange({ parameters: parsed })
+          } catch (err) {
+            setError((err as Error).message)
+          }
+        }}
+      />
+      {error && <Text size="xsmall" className="text-ui-fg-error">{error}</Text>}
+    </>
+  )
+}
+
+const Tab = ({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    style={{
+      cursor: "pointer",
+      padding: "2px 8px",
+      borderRadius: 4,
+      border: "1px solid var(--border-base, #e4e4e7)",
+      fontSize: 12,
+      background: active ? "var(--bg-subtle-pressed, #e4e4e7)" : "var(--bg-base, #fff)",
+      color: "var(--fg-base, #18181b)",
+    }}
+  >
+    {children}
+  </button>
+)
+
+/** Edits a node: its name, its settings as a form (or JSON), and its retry options. */
+export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, switching, onChange, onDelete }: Props) {
+  const [mode, setMode] = useState<"form" | "json">("form")
+
+  const workflowId = node.type.startsWith("workflow:") ? node.type.slice("workflow:".length) : undefined
+  const workflow = useWorkflowDetail(workflowId)
+
+  // the generic "Run workflow" node picks its workflow from a list, then shows that workflow's input
+  const isRunWorkflow = node.type === "run_workflow"
+  const chosenId = isRunWorkflow && typeof node.parameters?.workflow_id === "string" ? (node.parameters.workflow_id as string) : undefined
+  const chosen = useWorkflowDetail(chosenId)
+  const chosenInput = (node.parameters as Record<string, unknown> | undefined)?.input
+  const inputIsObject = chosenInput === undefined || (typeof chosenInput === "object" && chosenInput !== null && !Array.isArray(chosenInput))
+
+  const isRunAutomation = node.type === "run_automation"
+  const childId = isRunAutomation && typeof node.parameters?.automation_id === "string" ? (node.parameters.automation_id as string) : undefined
+
+  let schema: JsonSchema | null = null
+  let definitions: Record<string, JsonSchema> = {}
+  let note: string | null = null
+
+  if (workflowId) {
+    schema = workflow.data?.workflow.input ?? null
+    definitions = workflow.data?.workflow.definitions ?? {}
+    if (workflow.isLoading) note = "Loading the workflow's input…"
+    else if (!schema) note = "This workflow has no known input type; edit its settings as JSON."
+  } else {
+    schema = nodeInfo.get(node.type)?.parameters ?? null
+    if (!schema && node.type !== "trigger") note = "This node has no settings schema; edit its settings as JSON."
+  }
+
+  const workflowIds = useMemo(
+    () => [
+      ...new Set(
+        graph.nodes.flatMap((n) =>
+          n.type.startsWith("workflow:")
+            ? [n.type.slice("workflow:".length)]
+            : n.type === "run_workflow" && typeof n.parameters?.workflow_id === "string"
+              ? [n.parameters.workflow_id as string]
+              : []
+        )
+      ),
+    ],
+    [graph.nodes]
+  )
+  const workflowOutputs = useWorkflowOutputs(workflowIds)
+  const scope = useMemo(
+    () => buildScope({ graph, nodeId: node.id, run, workflowOutputs, variables }),
+    [graph, node.id, run, workflowOutputs, variables]
+  )
+
+  const showForm = mode === "form" && schema
+  const options = (node.options ?? {}) as Record<string, number | undefined>
+
+  const setOption = (key: string, raw: string) => {
+    const next = { ...options }
+    if (raw === "") delete next[key]
+    else next[key] = Number(raw)
+    onChange({ options: Object.keys(next).length ? next : undefined })
+  }
+
+  return (
+    <ExpressionScopeContext.Provider value={scope}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <Label size="small" weight="plus">Name</Label>
+        <Input size="small" value={node.name} onChange={(e) => onChange({ name: e.target.value })} />
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <Label size="small" weight="plus">Type</Label>
+        <Text size="small" className="text-ui-fg-subtle" style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" }}>{node.type}</Text>
+      </div>
+
+      {node.type !== "trigger" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <Label size="small" weight="plus">Settings</Label>
+            <div style={{ display: "flex", gap: 4 }}>
+              <Tab active={Boolean(showForm)} onClick={() => setMode("form")}>Form</Tab>
+              <Tab active={!showForm} onClick={() => setMode("json")}>JSON</Tab>
+            </div>
+          </div>
+
+          {isRunWorkflow && mode === "form" ? (
+            <>
+              <WorkflowPicker
+                value={chosenId}
+                onChange={(id) =>
+                  // a different workflow has different fields, so its input starts empty
+                  onChange({ parameters: { ...(node.parameters ?? {}), workflow_id: id, input: id === chosenId ? chosenInput : undefined } })
+                }
+              />
+              {chosenId && chosen.isLoading && <Text size="xsmall" className="text-ui-fg-subtle">Loading the workflow…</Text>}
+              {chosenId && chosen.data && (
+                <>
+                  {chosen.data.workflow.summary && (
+                    <Text size="xsmall" className="text-ui-fg-subtle">{chosen.data.workflow.summary}</Text>
+                  )}
+                  <Label size="small" weight="plus">Input</Label>
+                  {chosen.data.workflow.input && inputIsObject ? (
+                    <SchemaForm
+                      key={`${node.id}:${chosenId}`}
+                      schema={chosen.data.workflow.input}
+                      definitions={chosen.data.workflow.definitions}
+                      value={(chosenInput as Record<string, unknown> | undefined) ?? {}}
+                      onChange={(input) => onChange({ parameters: { ...(node.parameters ?? {}), input } })}
+                    />
+                  ) : (
+                    <Text size="xsmall" className="text-ui-fg-subtle">
+                      {inputIsObject ? "This workflow has no known input type." : "The input is an expression."} Edit it as JSON.
+                    </Text>
+                  )}
+                  <Label size="small" weight="plus">Output</Label>
+                  <SchemaOutline schema={chosen.data.workflow.output} definitions={chosen.data.workflow.definitions} />
+                </>
+              )}
+            </>
+          ) : isRunAutomation && showForm ? (
+            <>
+              <AutomationPicker
+                value={childId}
+                excludeId={automationId}
+                onChange={(id) => onChange({ parameters: { ...(node.parameters ?? {}), automation_id: id } })}
+              />
+              <SchemaForm
+                key={node.id}
+                // the automation itself is chosen above
+                schema={{ ...schema!, properties: Object.fromEntries(Object.entries((schema!.properties ?? {}) as Record<string, JsonSchema>).filter(([k]) => k !== "automation_id")), required: [] }}
+                definitions={definitions}
+                value={Object.fromEntries(Object.entries(node.parameters ?? {}).filter(([k]) => k !== "automation_id"))}
+                onChange={(rest) => onChange({ parameters: { ...(childId ? { automation_id: childId } : {}), ...rest } })}
+              />
+            </>
+          ) : showForm && !isRunWorkflow ? (
+            <SchemaForm
+              // a new node or a loaded schema starts the form fresh
+              key={`${node.id}:${workflowId ?? ""}`}
+              schema={schema!}
+              definitions={definitions}
+              value={node.parameters ?? {}}
+              onChange={(parameters) => onChange({ parameters })}
+            />
+          ) : (
+            <>
+              {note && mode === "form" && <Text size="xsmall" className="text-ui-fg-subtle">{note}</Text>}
+              <JsonSettings key={`${node.id}:${mode}`} node={node} onChange={onChange} />
+            </>
+          )}
+
+          <Text size="xsmall" className="text-ui-fg-muted">
+            <i>fx</i> turns a value into an expression. Type <code>{"{{ "}</code> and use the suggestions;
+            Ctrl+Space opens them. <code>$json</code> is the previous node's output.
+          </Text>
+        </div>
+      )}
+
+      {durable && node.type !== "trigger" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <Label size="small" weight="plus">Options (durable)</Label>
+          {OPTIONS.map((o) => (
+            <div key={o.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Text size="small" style={{ width: 130 }}>{o.label}</Text>
+              <Input
+                size="small"
+                type="number"
+                min={o.min}
+                max={o.max}
+                placeholder={o.hint}
+                value={options[o.key] ?? ""}
+                onChange={(e) => setOption(o.key, e.target.value)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {problems?.length ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <Label size="small" weight="plus" className="text-ui-fg-error">Problems</Label>
+          {problems.map((problem) => (
+            <Text key={problem} size="xsmall" className="text-ui-fg-error">{problem}</Text>
+          ))}
+          {!durable && onSwitchDurable && problems.some((p) => p.includes("needs execution_mode durable")) && (
+            <div>
+              <Button size="small" variant="secondary" isLoading={switching} onClick={onSwitchDurable}>
+                Switch this automation to durable
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {onDelete && node.type !== "trigger" && (
+        <Button size="small" variant="danger" onClick={onDelete}>Delete node</Button>
+      )}
+    </div>
+    </ExpressionScopeContext.Provider>
+  )
+}

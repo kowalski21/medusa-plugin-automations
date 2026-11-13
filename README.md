@@ -1,0 +1,504 @@
+# medusa-plugin-automations
+
+User-defined automations for Medusa v2: a trigger starts a graph of nodes, and
+node settings can use n8n-style expressions such as
+`=Order {{ $json.id }} is {{ $json.total > 10000 ? "large" : "small" }}`.
+
+Automations are stored as data and run in one of two modes (`execution_mode`):
+
+- `simple` (default): one workflow, `run-automation`, interprets whichever graph
+  it is asked to run. Nothing is registered per automation.
+- `durable`: every version of the graph is compiled into its own workflow
+  (`automation-<id>-v<version>`) with one step per node. See
+  [Durable mode](#durable-mode).
+
+Each execution is stored in the workflow engine for seven days, and the full
+per-node log is kept on the `automation_run` record.
+
+Status: early. The expression engine, graph runner and address guard are unit
+tested. An integration suite boots the plugin as a Medusa app on Postgres with
+the Redis event bus and workflow engine and exercises create, validate, run,
+failure recording, event triggers, webhooks and the address guard. It has not
+yet been published to a registry. It has been installed from a packed tarball
+into a separate app and checked with two server processes sharing one Postgres
+and Redis, including killing one mid-run. The admin has a list page, a flow
+editor with test runs and version history, and a workflow catalog (see
+[Admin](#admin)).
+
+## Admin
+
+`Automations` in the admin sidebar lists automations; clicking a name opens its
+flow: the graph laid out left to right, one card per node (the one-line summary
+of its settings, `undoable` for workflows that can be rolled back, retry and
+timeout options). A run chosen at the top is drawn over the graph: nodes are
+coloured by result, the connections the run followed are highlighted, nodes it
+never reached are dimmed, and clicking a node shows its settings and, for the
+run, its input, output, timing and error. Active runs refresh every 2 seconds.
+
+### Test runs and the run log
+
+`Test run` runs the saved version now with trigger data typed in (filled from
+the latest run), whether or not the automation is active; it does what a real
+run does, so workflows and HTTP calls are real. The new run is selected and
+drawn on the graph, and in durable mode it refreshes while the run is going. A
+run log under the graph has one line per node that ran, in order, with status,
+time, the branch taken and a preview of its output or error; a `log` node's
+printed text is shown in full under its line. Clicking a line selects that node. Test runs are ordinary runs and appear in the run list.
+
+### Version history
+
+Every change to the graph (or to the execution mode) saves a version.
+`History` lists them newest first with what changed from the one before
+(`+1 node, 2 changed, −1 connection`, and the names). Choosing a version draws
+its graph read-only; `Restore this version` saves it again as a new version
+through the normal update, so it is validated like any edit and, in durable
+mode, compiled on every process first. Runs already started keep the version
+they started on. Choosing a run drawn from an older version shows that
+version's graph, so the overlay lines up; a run is only drawn over the graph it
+ran on. Simple runs record their version too, from this release on: older ones
+have none and are drawn on the current graph.
+
+API: `GET /admin/automations/:id/versions` and
+`GET /admin/automations/:id/versions/:version`.
+
+### Workflow catalog
+
+`Workflow catalog` (button on the automations list) lists every registered
+workflow with its category, source, whether its input type is known, and a
+switch for showing it in the palette. A workflow's page edits what is stored as
+its override: the name, category and description, whether it is in the palette,
+and its input and output schemas. Each schema has a `Fields` tab (add and
+remove fields, mark them required, write descriptions, shown for the top-level
+object), a `JSON` tab for anything deeper, and a `Form preview` of what a node's
+settings form will look like. `Back to what was discovered` undoes a schema
+edit and `Reset everything` removes the override. Edits are checked by the
+server when saved (see "Editing the catalog"); nodes already in saved
+automations are not re-checked until their automation is saved again.
+
+### Editing
+
+`Edit` opens the graph for editing. A palette on the left lists the built-in
+nodes and every workflow (grouped by category, with search); drag one onto the
+canvas or click it to add it. Drag from a node's right dot to another node to
+connect them (an `if` node has a `true` and a `false` dot), select a node or
+connection and press Backspace to delete it (or hover a connection and press
+its ×). The panel on the right edits a
+node's name and its settings. `Save` sends the graph to the normal
+update endpoint; if the server refuses it, each problem is shown on the node
+it names (general ones above the canvas) and nothing is lost.
+
+Notes:
+
+- Settings are a form built from a JSON Schema: a workflow node's schema is
+  the workflow's input (as edited in the catalog), a built-in node's is its
+  `parameters` schema (custom nodes can declare one too). Required fields are
+  always shown, optional ones are added from `Add field`, and `fx` turns any
+  single value into an expression. A `JSON` tab edits the raw settings, and is
+  what a node without a schema gets. In durable mode the panel also has the
+  retry and timeout options.
+- Expression fields suggest as you type inside `{{ }}`: the fields of the
+  previous node's output (`$json.`), the trigger (`$trigger.`), variables
+  (`$vars.`), other nodes (`$('` then a name), and methods for the value's
+  type; Ctrl+Space opens the list. Field names come from the selected run
+  when the node ran in it, otherwise from what can be known: a workflow's
+  output type, a `set` node's fields, an `if` or `wait` node passing its input
+  through. Under the field, syntax errors show as you type, and when the
+  previous node's data comes from a run, so does the value the expression
+  gives (evaluated in the browser with the same interpreter as the server).
+- Node positions are saved in the automation's `metadata.layout`. Moving nodes
+  does not create a new version; changing nodes or connections does. Nodes
+  with no saved position are laid out automatically.
+- The server judges what it can: unknown types, missing triggers, durable-only
+  nodes in simple mode, and every node's settings against its schema (unknown
+  fields, missing required ones, wrong types; expressions always pass).
+  Nodes without a schema are not checked.
+- Leaving the page, closing the tab or pressing Cancel with unsaved edits asks
+  first.
+- Editing hides the run overlay.
+
+## Install
+
+```ts
+// medusa-config.ts
+module.exports = defineConfig({
+  plugins: [{ resolve: "medusa-plugin-automations", options: {} }],
+  modules: [
+    // event triggers and durable executions need the Redis modules
+    {
+      resolve: "@medusajs/medusa/event-bus-redis",
+      options: { redisUrl: process.env.REDIS_URL },
+    },
+    {
+      resolve: "@medusajs/medusa/workflow-engine-redis",
+      options: { redis: { redisUrl: process.env.REDIS_URL } },
+    },
+  ],
+})
+```
+
+Then run `npx medusa db:migrate`.
+
+## An automation
+
+```json
+{
+  "name": "Flag large orders",
+  "trigger_type": "event",
+  "trigger_event": "order.placed",
+  "is_active": true,
+  "variables": { "threshold": 10000 },
+  "graph": {
+    "nodes": [
+      { "id": "t", "name": "Trigger", "type": "trigger" },
+      {
+        "id": "check",
+        "name": "Is large",
+        "type": "if",
+        "parameters": { "condition": "={{ $json.total > $vars.threshold }}" }
+      },
+      {
+        "id": "notify",
+        "name": "Notify",
+        "type": "http_request",
+        "parameters": {
+          "method": "POST",
+          "url": "https://example.com/hooks/orders",
+          "body": { "order_id": "={{ $('Trigger').json.id }}" }
+        }
+      }
+    ],
+    "connections": [
+      { "source": "t", "target": "check" },
+      { "source": "check", "target": "notify", "output": "true" }
+    ]
+  }
+}
+```
+
+A graph has exactly one `trigger` node. Nodes run one at a time; a connection
+delivers the source node's output to its target as `$json`. The first failing
+node fails the run. A run stops after 200 node executions.
+
+## API
+
+| Route | Purpose |
+|---|---|
+| `GET /admin/automations` | List (`limit`, `offset`, `q`, `trigger_type` (manual, event, webhook, cron), `status` = `active`/`inactive`, `in_progress=true`), each with `running_runs` and `waiting_runs` |
+| `POST /admin/automations` | Create |
+| `GET /admin/automations/:id` | Retrieve |
+| `POST /admin/automations/:id` | Update |
+| `DELETE /admin/automations/:id` | Delete |
+| `POST /admin/automations/:id/run` | Run now with `{ "data": ... }` |
+| `GET /admin/automations/:id/runs` | Run history with the per-node log |
+| `GET /admin/automation-nodes` | Available node types |
+| `GET /admin/automation-workflows` | Workflows found in the app (`q`, `source`, `category`) |
+| `GET /admin/automation-workflows/:id` | One workflow with its input and output as JSON Schema |
+| `POST /admin/automation-workflows/:id` | Edit how a workflow is shown and its input schema |
+| `DELETE /admin/automation-workflows/:id` | Go back to what was discovered |
+| `POST /hooks/automations/:token` | Public webhook trigger |
+
+The webhook URL contains the automation's `webhook_token`, which is its only
+credential. It works only while the automation is active and its trigger type
+is `webhook`.
+
+## Triggers
+
+- `manual`: only through the run route.
+- `event`: any event on the Medusa event bus, matched by name. Activation can
+  take up to 15 seconds to be noticed. Each automation is limited to 60
+  event-triggered runs per minute per process, which stops an automation that
+  causes its own trigger event from looping forever.
+- `webhook`: the public route above. The trigger data is `{ body, query }`.
+- `cron`: a five-field schedule (`trigger_cron`, e.g. `0 9 * * 1-5`) read in an
+  IANA time zone (`trigger_timezone`, default UTC). The trigger data is
+  `{ scheduled_for, cron, timezone }`. Only active automations are scheduled;
+  `next_run_at` holds the next time and is null otherwise. A job checks once a
+  minute, so firing is accurate to the minute, and the next time is saved before
+  a run starts, so a run never fires twice. A tick missed while the server was
+  down runs late if it is within `AUTOMATIONS_CRON_GRACE_MINUTES` (default 60),
+  otherwise it is skipped. Six-field (seconds) schedules are not accepted.
+  `GET /admin/automations/cron-preview?cron=&timezone=` validates a schedule and
+  returns its next five times. Run `medusa db:migrate` after upgrading: the
+  automation table gains `trigger_cron`, `trigger_timezone` and `next_run_at`.
+
+### Running one automation from another
+
+`run_automation` starts another automation with the node's `input` (default:
+its own input) as the trigger data, `{ type: "automation", parent: { automation_id,
+run_id, chain } }`. The other automation may be inactive. A loop or a self-call
+fails the node, and a chain stops at 5 automations deep. With `wait` on, the
+node polls the other run until it finishes (or `timeout_seconds`), and fails if
+that run failed. The other run is a separate run with its own log. Nothing the
+other automation did is undone if the parent fails later. A durable parent that
+retries this node starts the other automation again.
+
+## Built-in nodes
+
+| Type | Parameters | Output |
+|---|---|---|
+| `trigger` | none | the trigger data |
+| `set` | `values`, `keep_input` | `values`, optionally merged over the input |
+| `if` | `condition` | the input, on output `true` or `false` |
+| `http_request` | `url`, `method`, `headers`, `query`, `body`, `timeout_ms`, `fail_on_error_status` | `{ status, headers, body }` |
+| `run_workflow` | `workflow_id`, `input` | the workflow's result |
+| `run_automation` | `automation_id`, `input`, `wait` (default true), `timeout_seconds` (default 300) | the output of the other automation's last successful node; with `wait` off, `{ started, automation_id }` |
+| `log` | `label`, `data` | the input, unchanged; prints `data` (default: the input) to the server log and shows it in the run log, cut at 10,000 characters |
+| `switch` | `value`, `cases` (`[{ name, equals }]`) | the input, unchanged; follows the output named by the first case whose `equals` is deeply and strictly equal to `value` (`100` is not `"100"`), or `default`. Each case is an output of the node, so the editor draws one connection point per case. Saving is refused for a wire from a case that no longer exists, a repeated or empty name, or the name `default` |
+| `stop` | `fail`, `message` | the input, unchanged, with no outputs: it ends its path as a success and logs `message`. With `fail` on it fails the run with `message` instead (in durable mode earlier steps are then compensated). Saving is refused for `fail` without a message |
+| `query` | `entity`, `fields`, `filters`, `order`, `limit` (1-1000, default 50), `offset` | `{ data, count }` read with Medusa's Query, for example `entity: "customer"`. It reads with the permissions of the server, so anyone who can edit automations can read any entity |
+| `emit_event` | `name`, `data` | the input, unchanged; raises a Medusa event with `data` (default: the input). Refuses to emit the event the run started on; a loop through two automations is not detected. In durable mode a retried step emits again |
+| `metadata` | `operation` (`get`/`set`), `entity` (`customer`/`order`/`product`), `id`, `values` | `{ id, entity, metadata }`. `set` merges `values` into the stored metadata through the entity's update workflow (so its events fire); a key set to `null` or empty text is removed. In durable mode a later failure restores the previous metadata |
+
+`http_request` refuses loopback, private and link-local addresses, does not
+follow redirects and reads at most 1 MB. The hostname is checked before the
+request is made, so DNS that changes in between can defeat the check: use an
+egress firewall if untrusted people can edit automations.
+
+In durable mode `run_workflow` runs the workflow the way Medusa runs a nested
+workflow: if a later node fails for good, the workflow's own compensation (the
+undo of each of its steps) runs automatically, last node first. Nothing needs
+configuring. Notes: each attempt uses its own transaction id
+(`<run id>:<node id>:<attempt>`); events a workflow emits are released when it
+finishes and are not retracted by the rollback; in `simple` mode there is no
+rollback.
+
+`run_workflow` can run any workflow registered in the application. Anyone who
+can edit automations can therefore do anything a workflow can do.
+
+### Custom nodes
+
+```ts
+import { registerNode } from "medusa-plugin-automations/nodes"
+
+registerNode<{ channel: string; text: string }>({
+  type: "slack_message",
+  label: "Slack message",
+  // optional: gives the editor a form and checks settings when saving
+  parameters: {
+    type: "object",
+    required: ["channel", "text"],
+    properties: { channel: { type: "string" }, text: { type: "string" } },
+  },
+  execute: async ({ parameters, container }) => {
+    // parameters arrive with expressions already resolved
+    return { output: { sent: true } }
+  },
+  // durable mode only: undo the effect if a later node fails for good
+  compensate: async ({ output, container }) => {},
+})
+```
+
+Register custom nodes in every process that runs automations (for example from
+`medusa-config.ts`), so a worker can run them too. A node with `suspend` (like
+`wait`) parks a durable run until the returned `resume_at`; set `durableOnly`
+to refuse it in `simple` mode. A node can also define `check(parameters)`, which
+returns messages for problems a JSON Schema cannot express (the `wait` node uses
+it to require `seconds` or `until`); saving is refused while it returns any.
+
+## Workflow discovery
+
+Every workflow registered in the application is listed by
+`GET /admin/automation-workflows` with its steps, which steps can be undone
+(`can_rollback`) and the modules it needs. Medusa's registry does not keep a
+workflow's input and output types, so those are read from TypeScript:
+
+- `@medusajs/core-flows` (and any package named in the `workflow_packages`
+  plugin option) is read from its `.d.ts` files. Ids come from the loaded
+  package, the summary and field descriptions from the doc comments.
+- Workflows in the app's `src/workflows` are read from source. The id is the
+  first argument of `createWorkflow`, literal or a constant.
+- The result is cached in `.medusa/automations/workflows.json` and rebuilt in
+  the background at start-up when core-flows or `src/workflows` changed
+  (about 2 seconds, 330+ workflows). The plugin option `discover_workflows: false`
+  turns this off.
+- In production there is usually no `typescript` package. Run
+  `npx medusa-automations discover` in the app during the build to create the
+  file, then it is only read. A workflow without types is still listed and can
+  be run; its `typed` field is false and its schema is empty.
+
+### Workflow nodes
+
+Each discovered workflow is also a node type, `workflow:<workflow id>`. Its
+`parameters` are the workflow's input and its output is the workflow's result:
+
+```json
+{ "id": "c", "name": "Create customer", "type": "workflow:create-customers",
+  "parameters": { "customersData": [{ "email": "={{ $json.email }}" }] } }
+```
+
+- When an automation is saved, the parameters are checked against the
+  workflow's input type: missing required fields, wrong types and unknown field
+  names (typos) are rejected with their path, for example
+  `parameters.customersData[0].email: expected null or string`. Expressions
+  (`"=..."`) are accepted anywhere because they only have a value at run time.
+  A workflow without discovered types is only checked for existing.
+- A workflow that is not registered is rejected as an unknown node type.
+- In durable mode the workflow is undone by its own compensation if a later node
+  fails, as for `run_workflow`. `run_workflow` (by id, with free-form input)
+  stays for workflows you would rather not pick from the list.
+- `GET /admin/automation-workflows` gives each entry's `node_type`.
+
+`GET /admin/automation-workflows/:id` returns `input` and `output` as JSON
+Schema, with named types under `definitions` (`$ref: "#/definitions/Name"`).
+Field `description`s come from the TSDoc comments.
+
+### Editing the catalog
+
+Discovery is the starting point; an admin can change it per workflow without
+touching code. `POST /admin/automation-workflows/:id` takes any of:
+
+| Field | Effect |
+|---|---|
+| `label`, `description`, `category` | How the workflow appears in the palette |
+| `hidden` | Leaves it out of the list (`include_hidden=true` shows it). It can still be used by id, so this is not an access control |
+| `input`, `output` | A JSON Schema that **replaces** the discovered one. Start from `discovered.input` in the GET response |
+| `definitions` | Named types the schemas refer to with `$ref`, on top of the discovered ones |
+
+Fields you leave out are kept; `null` clears one; `DELETE` removes the whole
+override. The response is the same as GET: the effective values, plus
+`discovered` (what was found) and `override` (what was changed).
+
+An edited schema may use `type`, `properties`, `required`, `items`, `anyOf`,
+`enum`, `const`, `$ref`, `additionalProperties`, `minItems` and `format`, plus
+`description`, `title`, `default` and `x-*` keys for the editor. A mistake, such
+as a misspelt keyword, a `$ref` to a type that does not exist or a `required`
+field that is not in `properties`, is refused when it is saved.
+
+The edited schema is what automations are checked against when they are saved,
+so it can be stricter than discovery (limit a field to a list of values, require
+a field) or looser (a workflow whose real type is wider than its declaration).
+Automations that were already saved keep running when a schema is edited:
+input is not checked again at run time.
+
+Overrides are stored in the `automation_workflow_override` table and each
+process keeps a copy. A change is seen at once by the process that made it and
+within 30 seconds by the others.
+
+## Expressions
+
+A parameter value is an expression when it is a string starting with `=`.
+`{{ }}` blocks are evaluated; a value that is exactly one block keeps its type,
+anything else becomes a string.
+
+| Name | Value |
+|---|---|
+| `$json` | the node's input |
+| `$('Node name').json` | the latest output of an earlier node |
+| `$trigger` | `{ type, name, data }` |
+| `$vars` | the automation's `variables` |
+| `$workflow` | `{ id, name }` of the automation |
+| `$execution` | `{ id }` of the run |
+| `$now`, `$today` | ISO timestamp and ISO date |
+| `Math`, `JSON`, `Object`, `Array.isArray`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, `isNaN`, `$if`, `$ifEmpty` | helpers |
+
+The language is a subset of JavaScript expressions: literals, property access,
+optional chaining, arithmetic, comparison, logical operators, ternaries,
+template literals, array and object literals, spread, and arrow functions with
+an expression body. Methods are limited to the lists in
+`src/expression/methods.ts`, which include the usual string and array methods
+plus helpers such as `first`, `last`, `sum`, `pluck`, `isEmpty`, `toTitleCase`
+and `extractDomain`.
+
+There are no statements, assignment, `new`, `this`, regular expressions or
+loops. Expressions are parsed and evaluated by an interpreter in this package;
+the text is never compiled to JavaScript, so there is no sandbox to escape.
+Only own properties of plain data are readable, `__proto__`, `constructor` and
+`prototype` are always refused, and each evaluation has limits on steps, call
+depth, string length and array length.
+
+## Durable mode
+
+Set `"execution_mode": "durable"` when creating or updating an automation.
+
+What you get over `simple`: per-node retries and timeouts, rollback of finished
+nodes when a later node fails, a `wait` node that pauses for up to 90 days, and
+recovery when a process dies mid-run, because the workflow engine keeps each
+step's state.
+
+```json
+{ "id": "charge", "name": "Charge", "type": "http_request",
+  "parameters": { "url": "https://api.example.com/charge", "method": "POST" },
+  "options": { "max_retries": 3, "retry_interval": 5, "timeout_seconds": 30 } }
+```
+
+- `max_retries` is the number of extra attempts after the first failure (0-10),
+  `retry_interval` the seconds between attempts and `timeout_seconds` the time
+  an attempt may take.
+- A node can define `compensate` (see custom nodes). It is called, last node
+  first, for completed nodes when the run fails.
+- The `wait` node (`seconds` or `until`) parks the run with status `waiting`.
+  A scheduled job, `automation-maintenance`, resumes it once due, every minute.
+
+How it differs from `simple`:
+
+- The graph must be acyclic and node ids may only contain letters, digits `_`
+  and `-`. Nodes the trigger cannot reach never run.
+- A node runs once, when one of its incoming connections was followed. In
+  `simple` mode a node with two incoming connections runs once per delivery.
+- `$('Name')` can read ancestors of the current node only.
+- The run may still be `running` or `waiting` when the API returns; poll
+  `GET /admin/automations/:id/runs`.
+- A run keeps the version it started on. Every change to the graph or the mode
+  saves a new immutable version (`automation_version`); new runs use it and
+  runs in flight finish on their own version.
+
+### Running more than one process
+
+The workflow engine hands retries and resumed steps to whichever worker is
+free, and a worker that does not know the workflow fails the job permanently.
+So every server and worker process must have every live version compiled:
+
+- At boot each process compiles the active version of every durable automation
+  and the version of every run still in flight, before workflow workers start.
+- When a durable version is saved, the saving process publishes it over Redis,
+  every live process compiles it and acknowledges, and only then does the
+  automation switch to it. If a process does not acknowledge within 5 seconds
+  the update fails and the automation keeps its previous version.
+- Processes are discovered through heartbeat keys in Redis (`REDIS_URL`, or the
+  module option `redis_url`). Without Redis there is only one process to ask.
+- A scheduled job closes durable runs that made no progress for 60 minutes
+  (`AUTOMATIONS_STUCK_MINUTES`). Old versions stay registered in memory until
+  the process restarts.
+
+## Not built yet
+
+- Schedule (cron) triggers
+- Loops, and graph cycles in durable mode
+- Pruning of old durable versions
+- In the flow editor: testing unsaved changes (a test run uses the saved
+  version), cancelling a running test, and editing nested fields in the
+  catalog without JSON
+- Per-permission access control on the admin routes
+
+## Development
+
+```bash
+npm test            # unit tests
+npm run test:integration # needs Postgres and Redis, see below
+npm run typecheck
+npm run build
+npm run dev         # rebuild on change and push to apps that ran plugin:add
+npm run db:generate # needs DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD, DB_NAME
+```
+
+### Trying it in a Medusa app
+
+Medusa's yalc workflow, no tarballs: `npx medusa plugin:publish` once here,
+`npx medusa plugin:add medusa-plugin-automations` in the app, then keep
+`npm run dev` running here while the app runs. Run `npm install --save-dev yalc`
+here first if `plugin:publish` says it cannot find `yalc`.
+
+If the plugin gains a dependency after the app added it (for example
+`@xyflow/react` for the admin), npm may keep the old lockfile entry and not
+install it, and the whole admin then fails to compile with `Failed to resolve
+import`. Install the package in the app (`npm install <package>`); a normal
+registry install of the plugin brings it in by itself.
+
+### Integration tests
+
+`npm run test:integration` boots this directory as a Medusa app using
+`medusa-config.ts`. It needs a Postgres server and a Redis server. Defaults are
+set in `integration-tests/setup.js` and can be overridden with environment
+variables: `DB_HOST` (must be `localhost`, because the Medusa test runner only
+disables SSL for that host name), `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and
+`REDIS_URL`. The runner creates and drops its own databases.

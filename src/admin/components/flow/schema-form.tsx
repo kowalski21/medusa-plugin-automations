@@ -1,0 +1,475 @@
+import { Plus, XMark } from "@medusajs/icons"
+import { Button, Input, Select, Switch, Text, Textarea } from "@medusajs/ui"
+import { useState } from "react"
+import type { JsonSchema } from "../../lib/api"
+import { ExpressionInput } from "./expression-input"
+import {
+  describe,
+  emptyValue,
+  fromExpression,
+  isExpression,
+  isObject,
+  looseType,
+  parseLoose,
+  resolve,
+  showLoose,
+  toExpression,
+  type Definitions,
+} from "../../lib/schema-form"
+
+type Change = (value: unknown) => void
+
+type FieldProps = {
+  schema: JsonSchema | undefined
+  definitions: Definitions
+  value: unknown
+  /** `undefined` means the field was emptied or removed. */
+  onChange: Change
+  label?: string
+  required?: boolean
+  depth?: number
+}
+
+const NONE = "__none__"
+
+const Hint = ({ children }: { children?: string }) =>
+  children ? (
+    <Text size="xsmall" className="text-ui-fg-muted" style={{ marginTop: 2 }}>
+      {children}
+    </Text>
+  ) : null
+
+function FxButton({ active, onClick }: { active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={active ? "Use a fixed value" : "Use an expression"}
+      style={{
+        flex: "none",
+        cursor: "pointer",
+        height: 24,
+        padding: "0 6px",
+        borderRadius: 4,
+        fontSize: 11,
+        fontStyle: "italic",
+        border: "1px solid var(--border-base, #e4e4e7)",
+        background: active ? "var(--bg-interactive, #3b82f6)" : "var(--bg-base, #fff)",
+        color: active ? "var(--fg-on-color, #fff)" : "var(--fg-subtle, #71717a)",
+      }}
+    >
+      fx
+    </button>
+  )
+}
+
+function Remove({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      style={{ flex: "none", cursor: "pointer", background: "none", border: 0, padding: 4, display: "flex", color: "var(--fg-muted, #a1a1aa)" }}
+    >
+      <XMark />
+    </button>
+  )
+}
+
+/** A field that holds raw JSON, for values no simpler control fits. */
+function JsonField({ value, onChange }: { value: unknown; onChange: Change }) {
+  const [text, setText] = useState(() => (value === undefined ? "" : JSON.stringify(value, null, 2)))
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <>
+      <Textarea
+        rows={4}
+        spellCheck={false}
+        value={text}
+        style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
+        onChange={(e) => {
+          setText(e.target.value)
+          if (e.target.value.trim() === "") {
+            setError(null)
+            onChange(undefined)
+            return
+          }
+          try {
+            onChange(JSON.parse(e.target.value))
+            setError(null)
+          } catch (err) {
+            setError((err as Error).message)
+          }
+        }}
+      />
+      {error && <Text size="xsmall" className="text-ui-fg-error">{error}</Text>}
+    </>
+  )
+}
+
+/** One setting. Scalars get an `fx` switch to turn the value into an expression. */
+export function Field({ schema, definitions, value, onChange, label, required, depth = 0 }: FieldProps) {
+  const { kind, schema: shape } = describe(schema, definitions)
+  const description = typeof shape.description === "string" ? shape.description : undefined
+  const scalar = kind === "string" || kind === "number" || kind === "boolean" || kind === "enum" || kind === "any"
+  const expression = scalar && isExpression(value)
+
+  const heading = label ? (
+    <Text size="small" weight="plus" style={{ marginBottom: 4 }}>
+      {label}
+      {required && <span className="text-ui-fg-error"> *</span>}
+    </Text>
+  ) : null
+
+  let control: React.ReactNode
+
+  if (expression) {
+    control = (
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flex: 1 }}>
+        <ExpressionInput value={(value as string).slice(1)} onChange={(text) => onChange(`=${text}`)} />
+        <FxButton active onClick={() => onChange(fromExpression(value as string, kind))} />
+      </div>
+    )
+  } else {
+    const fx = scalar ? <FxButton active={false} onClick={() => onChange(toExpression(value))} /> : null
+    switch (kind) {
+      case "string":
+        control = (
+          <Row fx={fx}>
+            <Input size="small" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />
+          </Row>
+        )
+        break
+      case "number":
+        control = (
+          <Row fx={fx}>
+            <Input
+              size="small"
+              type="number"
+              value={typeof value === "number" ? value : ""}
+              onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+            />
+          </Row>
+        )
+        break
+      case "boolean":
+        control = (
+          <Row fx={fx}>
+            <Switch checked={value === true} onCheckedChange={(checked) => onChange(checked)} />
+          </Row>
+        )
+        break
+      case "enum": {
+        const options = shape.enum as unknown[]
+        control = (
+          <Row fx={fx}>
+            <Select
+              size="small"
+              value={value === undefined ? NONE : JSON.stringify(value)}
+              onValueChange={(next) => onChange(next === NONE ? undefined : JSON.parse(next))}
+            >
+              <Select.Trigger><Select.Value placeholder="Choose" /></Select.Trigger>
+              <Select.Content>
+                {!required && <Select.Item value={NONE}>—</Select.Item>}
+                {options.map((option) => (
+                  <Select.Item key={JSON.stringify(option)} value={JSON.stringify(option)}>{String(option)}</Select.Item>
+                ))}
+              </Select.Content>
+            </Select>
+          </Row>
+        )
+        break
+      }
+      case "any":
+        control = (
+          <Row fx={fx}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
+              <Input
+                size="small"
+                value={showLoose(value)}
+                onChange={(e) => onChange(e.target.value === "" ? undefined : parseLoose(e.target.value))}
+              />
+              {looseType(value) && looseType(value) !== "expression" && (
+                <Text size="xsmall" className="text-ui-fg-muted">
+                  {looseType(value) === "text" ? "text, put quotes around a number to keep it as text" : looseType(value)}
+                </Text>
+              )}
+            </div>
+          </Row>
+        )
+        break
+      case "object":
+        control = (
+          <ObjectFields
+            schema={shape}
+            definitions={definitions}
+            value={isObject(value) ? value : {}}
+            onChange={onChange}
+            depth={depth + 1}
+          />
+        )
+        break
+      case "map":
+        control = (
+          <MapFields
+            schema={shape}
+            definitions={definitions}
+            value={isObject(value) ? value : {}}
+            onChange={onChange}
+            depth={depth + 1}
+          />
+        )
+        break
+      case "array":
+        control = (
+          <ArrayFields
+            schema={shape}
+            definitions={definitions}
+            value={Array.isArray(value) ? value : []}
+            onChange={onChange}
+            depth={depth + 1}
+          />
+        )
+        break
+      default:
+        control = <JsonField value={value} onChange={onChange} />
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      {heading}
+      {control}
+      <Hint>{description}</Hint>
+    </div>
+  )
+}
+
+const Row = ({ children, fx }: { children: React.ReactNode; fx: React.ReactNode }) => (
+  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+    <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+    {fx}
+  </div>
+)
+
+const Box = ({ children, depth }: { children: React.ReactNode; depth: number }) => (
+  <div
+    style={{
+      display: "flex",
+      flexDirection: "column",
+      gap: 12,
+      padding: depth > 1 ? 10 : 0,
+      borderLeft: depth > 1 ? "2px solid var(--border-base, #e4e4e7)" : undefined,
+      marginLeft: depth > 1 ? 2 : 0,
+    }}
+  >
+    {children}
+  </div>
+)
+
+type GroupProps = {
+  schema: JsonSchema
+  definitions: Definitions
+  value: Record<string, unknown>
+  onChange: Change
+  depth: number
+}
+
+/** An object with known properties: required ones, the ones set, and a picker for the rest. */
+function ObjectFields({ schema, definitions, value, onChange, depth }: GroupProps) {
+  const properties = schema.properties as Record<string, JsonSchema>
+  const required = new Set<string>((schema.required as string[] | undefined) ?? [])
+  // Fields picked from "Add field" stay on screen even while empty: a number starts with no
+  // value, and a field with no value would otherwise count as not added.
+  const [added, setAdded] = useState<string[]>([])
+  const shown = Object.keys(properties).filter(
+    (name) => required.has(name) || value[name] !== undefined || added.includes(name)
+  )
+  const unknown = Object.keys(value).filter((name) => !(name in properties))
+  const remaining = Object.keys(properties).filter((name) => !shown.includes(name))
+
+  const set = (name: string, next: unknown) => {
+    const copy = { ...value }
+    if (next === undefined) delete copy[name]
+    else copy[name] = next
+    onChange(copy)
+  }
+
+  return (
+    <Box depth={depth}>
+      {shown.map((name) => (
+        <div key={name} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field
+              label={name}
+              required={required.has(name)}
+              schema={properties[name]}
+              definitions={definitions}
+              value={value[name]}
+              onChange={(next) => set(name, next)}
+              depth={depth}
+            />
+          </div>
+          {!required.has(name) && (
+            <Remove
+              label={`Remove ${name}`}
+              onClick={() => {
+                setAdded((names) => names.filter((n) => n !== name))
+                set(name, undefined)
+              }}
+            />
+          )}
+        </div>
+      ))}
+
+      {unknown.map((name) => (
+        <div key={name} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field
+              label={`${name} (not in the schema)`}
+              schema={{}}
+              definitions={definitions}
+              value={value[name]}
+              onChange={(next) => set(name, next)}
+              depth={depth}
+            />
+          </div>
+          <Remove label={`Remove ${name}`} onClick={() => set(name, undefined)} />
+        </div>
+      ))}
+
+      {remaining.length > 0 && (
+        <div style={{ width: 200 }}>
+          <Select
+            size="small"
+            value=""
+            onValueChange={(name) => {
+              setAdded((names) => [...names, name])
+              set(name, emptyValue(properties[name], definitions))
+            }}
+          >
+            <Select.Trigger><Select.Value placeholder={`Add field (${remaining.length})`} /></Select.Trigger>
+            <Select.Content>
+              {remaining.map((name) => (
+                <Select.Item key={name} value={name}>{name}</Select.Item>
+              ))}
+            </Select.Content>
+          </Select>
+        </div>
+      )}
+    </Box>
+  )
+}
+
+/** An object with any keys: rows of key and value. */
+function MapFields({ schema, definitions, value, onChange, depth }: GroupProps) {
+  const entries = Object.entries(value)
+  const valueSchema = isObject(schema.additionalProperties) ? (schema.additionalProperties as JsonSchema) : {}
+
+  const rename = (index: number, key: string) =>
+    onChange(Object.fromEntries(entries.map(([k, v], i) => (i === index ? [key, v] : [k, v]))))
+
+  return (
+    <Box depth={depth}>
+      {entries.map(([key, item], index) => (
+        <div key={index} style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+            <Input size="small" value={key} placeholder="name" onChange={(e) => rename(index, e.target.value)} />
+            <Field
+              schema={valueSchema}
+              definitions={definitions}
+              value={item}
+              onChange={(next) => onChange({ ...value, [key]: next === undefined ? "" : next })}
+              depth={depth}
+            />
+          </div>
+          <Remove
+            label={`Remove ${key}`}
+            onClick={() => onChange(Object.fromEntries(entries.filter((_, i) => i !== index)))}
+          />
+        </div>
+      ))}
+      <div>
+        <Button
+          size="small"
+          variant="secondary"
+          type="button"
+          onClick={() => {
+            let name = "field"
+            for (let n = 2; name in value; n++) name = `field_${n}`
+            onChange({ ...value, [name]: emptyValue(valueSchema, definitions) })
+          }}
+        >
+          <Plus /> Add
+        </Button>
+      </div>
+    </Box>
+  )
+}
+
+function ArrayFields({
+  schema,
+  definitions,
+  value,
+  onChange,
+  depth,
+}: {
+  schema: JsonSchema
+  definitions: Definitions
+  value: unknown[]
+  onChange: Change
+  depth: number
+}) {
+  const items = resolve(schema.items as JsonSchema | undefined, definitions)
+  return (
+    <Box depth={depth}>
+      {value.map((item, index) => (
+        <div key={index} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field
+              label={`#${index + 1}`}
+              schema={schema.items as JsonSchema}
+              definitions={definitions}
+              value={item}
+              onChange={(next) => onChange(value.map((v, i) => (i === index ? next ?? "" : v)))}
+              depth={depth}
+            />
+          </div>
+          <Remove label={`Remove item ${index + 1}`} onClick={() => onChange(value.filter((_, i) => i !== index))} />
+        </div>
+      ))}
+      <div>
+        <Button
+          size="small"
+          variant="secondary"
+          type="button"
+          onClick={() => onChange([...value, emptyValue(items, definitions)])}
+        >
+          <Plus /> Add item
+        </Button>
+      </div>
+    </Box>
+  )
+}
+
+/** The settings of a node as a form built from its schema. */
+export function SchemaForm({
+  schema,
+  definitions,
+  value,
+  onChange,
+}: {
+  schema: JsonSchema
+  definitions: Definitions
+  value: Record<string, unknown>
+  onChange: (value: Record<string, unknown>) => void
+}) {
+  const root = resolve(schema, definitions)
+  if (isObject(root.properties) && Object.keys(root.properties).length) {
+    return (
+      <ObjectFields schema={root} definitions={definitions} value={value} onChange={onChange as Change} depth={1} />
+    )
+  }
+  return <JsonField value={value} onChange={(next) => onChange(isObject(next) ? next : {})} />
+}

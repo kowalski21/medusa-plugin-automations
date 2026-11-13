@@ -1,0 +1,458 @@
+import {
+  StepResponse,
+  WorkflowData,
+  WorkflowResponse,
+  createStep,
+  createWorkflow,
+  transform,
+} from "@medusajs/framework/workflows-sdk"
+import { MedusaWorkflow } from "@medusajs/framework/workflows-sdk"
+import { WorkflowManager } from "@medusajs/framework/orchestration"
+import { MedusaContainer } from "@medusajs/framework/types"
+import { MedusaError } from "@medusajs/framework/utils"
+import { notifyRunFailed } from "../failure-handler"
+import { resolveParameters } from "../expression"
+import AutomationModuleService from "../modules/automation/service"
+import { getNode } from "../nodes"
+import { buildExpressionContext, forLog } from "../runner/run-node"
+import { TRIGGER_NODE_TYPE, validateGraph } from "../runner/validate-graph"
+import {
+  AUTOMATION_MODULE,
+  AutomationGraph,
+  AutomationNode,
+  AutomationTrigger,
+  DURABLE_WORKFLOW_PREFIX,
+  NodeRun,
+} from "../types"
+
+/** What every durable run is started with. */
+export type DurableRunInput = {
+  run_id: string
+  automation_id: string
+  version: number
+  started_at: string
+  trigger: AutomationTrigger
+}
+
+/** What a node step returns. `skipped` means its branch was not taken. */
+export type DurableStepOutput = {
+  skipped: boolean
+  output?: unknown
+  branch?: string
+}
+
+type StepData = {
+  run: DurableRunInput
+  /** Results of the node's ancestors, by node id. */
+  ups: Record<string, DurableStepOutput | undefined>
+}
+
+type CompensationData = {
+  run_id: string
+  input: unknown
+  output: unknown
+  compensation?: unknown
+  parameters: Record<string, any>
+  trigger: AutomationTrigger
+  automation: { id: string; name: string }
+}
+
+export const durableWorkflowName = (automationId: string, version: number) =>
+  `${DURABLE_WORKFLOW_PREFIX}${automationId}-v${version}`
+
+export const durableStepName = (workflowName: string, nodeId: string) =>
+  `${workflowName}--${nodeId}`
+
+export const isDurableVersionRegistered = (name: string) =>
+  Boolean(WorkflowManager.getWorkflow(name))
+
+/** Removes a compiled version from this process. */
+export function unregisterDurableVersion(name: string) {
+  WorkflowManager.unregister(name)
+  MedusaWorkflow.unregisterWorkflow(name)
+}
+
+/**
+ * Nodes reachable from the trigger, in an order where every node comes after
+ * the nodes that feed it. Nodes the trigger cannot reach never run.
+ */
+function orderedReachableNodes(graph: AutomationGraph): AutomationNode[] {
+  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
+  const start = graph.nodes.find((node) => node.type === TRIGGER_NODE_TYPE)!
+
+  const reachable = new Set<string>([start.id])
+  const stack = [start.id]
+  while (stack.length) {
+    const id = stack.pop()!
+    for (const connection of graph.connections) {
+      if (connection.source === id && !reachable.has(connection.target)) {
+        reachable.add(connection.target)
+        stack.push(connection.target)
+      }
+    }
+  }
+
+  const pending = new Map<string, number>()
+  for (const id of reachable) {
+    pending.set(
+      id,
+      graph.connections.filter(
+        (c) => c.target === id && reachable.has(c.source)
+      ).length
+    )
+  }
+
+  const ordered: AutomationNode[] = []
+  const ready = graph.nodes.filter((node) => pending.get(node.id) === 0)
+  while (ready.length) {
+    const node = ready.shift()!
+    ordered.push(node)
+    for (const connection of graph.connections) {
+      if (connection.source === node.id && reachable.has(connection.target)) {
+        const remaining = pending.get(connection.target)! - 1
+        pending.set(connection.target, remaining)
+        if (remaining === 0) {
+          ready.push(nodesById.get(connection.target)!)
+        }
+      }
+    }
+  }
+
+  return ordered
+}
+
+function ancestorsOf(graph: AutomationGraph, nodeId: string): Set<string> {
+  const found = new Set<string>()
+  const stack = [nodeId]
+  while (stack.length) {
+    const id = stack.pop()!
+    for (const connection of graph.connections) {
+      if (connection.target === id && !found.has(connection.source)) {
+        found.add(connection.source)
+        stack.push(connection.source)
+      }
+    }
+  }
+  return found
+}
+
+/** Adds or replaces a node's entry in the run log. Nodes run one at a time. */
+async function recordNodeRun(
+  service: AutomationModuleService,
+  runId: string,
+  entry: NodeRun,
+  patch: Record<string, unknown> = {}
+) {
+  const run = await service.retrieveAutomationRun(runId)
+  const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
+  const index = items.findIndex((item) => item.node_id === entry.node_id)
+
+  if (index === -1) {
+    items.push(entry)
+  } else {
+    items[index] = entry
+  }
+
+  await service.updateAutomationRuns({
+    id: runId,
+    node_runs: { items },
+    ...patch,
+  })
+}
+
+async function failRun(
+  service: AutomationModuleService,
+  runId: string,
+  message: string | null,
+  container: MedusaContainer
+) {
+  const run = await service.retrieveAutomationRun(runId)
+  if (run.status === "success" || run.status === "failed") {
+    return
+  }
+
+  await service.updateAutomationRuns({
+    id: runId,
+    status: "failed",
+    error: message ?? run.error ?? "The run failed and was rolled back",
+    waiting_until: null,
+    wait_step_id: null,
+    finished_at: new Date(),
+  })
+
+  await notifyRunFailed(container, runId)
+}
+
+function buildNodeStep(
+  workflowName: string,
+  graph: AutomationGraph,
+  node: AutomationNode
+) {
+  const definition = getNode(node.type)!
+  const options = node.options ?? {}
+  const stepName = durableStepName(workflowName, node.id)
+  const incoming = graph.connections.filter((c) => c.target === node.id)
+  const namesById = new Map(graph.nodes.map((n) => [n.id, n.name]))
+  const isTrigger = node.type === TRIGGER_NODE_TYPE
+  const maxRetries = options.max_retries ?? 0
+
+  return createStep(
+    {
+      name: stepName,
+      maxRetries,
+      retryInterval: options.retry_interval,
+      timeout: options.timeout_seconds,
+      async: Boolean(definition.suspend),
+    },
+    async (data: StepData, { container, attempt }) => {
+      const service: AutomationModuleService =
+        container.resolve(AUTOMATION_MODULE)
+      const { run, ups } = data
+
+      // A node runs when an incoming connection was followed by its source.
+      let input: unknown
+      let active = isTrigger
+      if (isTrigger) {
+        input = run.trigger.data
+      } else {
+        const followed = incoming.find((connection) => {
+          const up = ups[connection.source]
+          return (
+            up &&
+            !up.skipped &&
+            (up.branch ?? "main") === (connection.output ?? "main")
+          )
+        })
+        if (followed) {
+          active = true
+          input = ups[followed.source]!.output
+        }
+      }
+
+      if (!active) {
+        return new StepResponse<DurableStepOutput, CompensationData>({
+          skipped: true,
+        })
+      }
+
+      const outputsByName: Record<string, unknown> = Object.create(null)
+      for (const [id, up] of Object.entries(ups)) {
+        if (up && !up.skipped) {
+          outputsByName[namesById.get(id)!] = up.output
+        }
+      }
+
+      const automation = await service.retrieveAutomation(run.automation_id)
+      const startedAt = new Date().toISOString()
+      const base = {
+        node_id: node.id,
+        node_name: node.name,
+        node_type: node.type,
+        input: forLog(input),
+        started_at: startedAt,
+      }
+
+      try {
+        const parameters = resolveParameters(
+          node.parameters ?? {},
+          buildExpressionContext({
+            trigger: run.trigger,
+            automation,
+            runId: run.run_id,
+            now: new Date(run.started_at),
+            input,
+            outputsByName,
+          })
+        )
+        const args = {
+          parameters,
+          input,
+          trigger: run.trigger,
+          automation: { id: automation.id, name: automation.name },
+          run_id: run.run_id,
+          container,
+          durable: { run_id: run.run_id, node_id: node.id, attempt: attempt ?? 1 },
+        }
+
+        if (definition.suspend) {
+          const { resume_at } = await definition.suspend(args)
+          await recordNodeRun(
+            service,
+            run.run_id,
+            { ...base, status: "waiting", finished_at: startedAt },
+            { status: "waiting", waiting_until: resume_at, wait_step_id: stepName }
+          )
+          // Returning nothing parks the step until the wait is over.
+          return
+        }
+
+        const result = await definition.execute(args)
+        const branch = result.branch ?? "main"
+
+        await recordNodeRun(service, run.run_id, {
+          ...base,
+          status: "success",
+          output: forLog(result.output),
+          branch,
+          ...(result.logs?.length ? { logs: result.logs } : {}),
+          finished_at: new Date().toISOString(),
+        })
+
+        return new StepResponse<DurableStepOutput, CompensationData>(
+          { skipped: false, output: result.output, branch },
+          {
+            run_id: run.run_id,
+            input,
+            output: result.output,
+            compensation: result.compensation,
+            parameters: parameters as Record<string, any>,
+            trigger: run.trigger,
+            automation: { id: automation.id, name: automation.name },
+          }
+        )
+      } catch (error) {
+        const message = (error as Error)?.message ?? String(error)
+        const finalAttempt = attempt > maxRetries
+
+        await recordNodeRun(
+          service,
+          run.run_id,
+          {
+            ...base,
+            status: "failed",
+            error: message,
+            finished_at: new Date().toISOString(),
+          },
+          { error: `Node "${node.name}" failed: ${message}` }
+        )
+        if (finalAttempt) {
+          await failRun(service, run.run_id, `Node "${node.name}" failed: ${message}`, container)
+        }
+
+        throw error
+      }
+    },
+    async (compensation: CompensationData | undefined, { container }) => {
+      const service: AutomationModuleService =
+        container.resolve(AUTOMATION_MODULE)
+
+      // Runs for every completed node, last one first. The trigger is the
+      // last of them, which makes it the place to close the run.
+      if (compensation && definition.compensate) {
+        try {
+          await definition.compensate({
+            parameters: compensation.parameters,
+            input: compensation.input,
+            output: compensation.output,
+            compensation: compensation.compensation,
+            trigger: compensation.trigger,
+            automation: compensation.automation,
+            container,
+          })
+        } catch (error) {
+          const logger = container.resolve("logger") as {
+            error(message: string): void
+          }
+          logger.error(
+            `Automation ${compensation.automation.id}: compensating "${node.name}" failed: ${
+              (error as Error).message
+            }`
+          )
+        }
+      }
+
+      if (isTrigger && compensation) {
+        await failRun(service, compensation.run_id, null, container)
+      }
+    }
+  )
+}
+
+/**
+ * Compiles one version of an automation's graph into a workflow with one
+ * step per node, and registers it in this process. Compiling the same
+ * version again is a no-op, so the call is safe to repeat.
+ */
+export function compileDurableWorkflow(
+  automationId: string,
+  version: number,
+  graph: AutomationGraph
+): string {
+  const name = durableWorkflowName(automationId, version)
+
+  if (isDurableVersionRegistered(name)) {
+    return name
+  }
+
+  const problems = validateGraph(graph, { mode: "durable" })
+  if (problems.length) {
+    throw new MedusaError(
+      MedusaError.Types.INVALID_DATA,
+      `Automation ${automationId} v${version} cannot run durably: ${problems.join("; ")}`
+    )
+  }
+
+  const order = orderedReachableNodes(graph)
+  const reachableIds = new Set(order.map((node) => node.id))
+  const steps = new Map(
+    order.map((node) => [node.id, buildNodeStep(name, graph, node)])
+  )
+
+  const finalize = createStep(
+    { name: durableStepName(name, "finalize") },
+    async (data: { run: DurableRunInput }, { container }) => {
+      const service: AutomationModuleService =
+        container.resolve(AUTOMATION_MODULE)
+      const run = await service.retrieveAutomationRun(data.run.run_id)
+
+      if (run.status !== "failed") {
+        await service.updateAutomationRuns({
+          id: run.id,
+          status: "success",
+          error: null,
+          waiting_until: null,
+          wait_step_id: null,
+          finished_at: new Date(),
+        })
+      }
+
+      return new StepResponse({ run_id: run.id })
+    }
+  )
+
+  createWorkflow(
+    { name, store: true, retentionTime: 60 * 60 * 24 * 7 },
+    (input: DurableRunInput) => {
+      const results = new Map<string, WorkflowData<any>>()
+      let last: WorkflowData<any> | undefined
+
+      for (const node of order) {
+        const ancestors = [...ancestorsOf(graph, node.id)].filter((id) =>
+          reachableIds.has(id)
+        )
+        const values: Record<string, unknown> = { input }
+        for (const id of ancestors) {
+          values[`up_${id}`] = results.get(id)
+        }
+
+        const data = transform(values, (resolved: any) => ({
+          run: resolved.input,
+          ups: Object.fromEntries(
+            ancestors.map((id) => [id, resolved[`up_${id}`]])
+          ),
+        }))
+
+        last = steps.get(node.id)!(data as any)
+        results.set(node.id, last)
+      }
+
+      const finalInput = transform({ input, last }, (d: any) => ({
+        run: d.input,
+      }))
+
+      return new WorkflowResponse(finalize(finalInput as any))
+    }
+  )
+
+  return name
+}

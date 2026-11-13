@@ -1,0 +1,113 @@
+{
+  "name": "medusa-plugin-automations",
+  "version": "0.0.1",
+  "description": "Medusa plugin: user-defined automations (triggers, nodes, expressions) on top of the workflow engine",
+  "license": "MIT",
+  "files": [
+    ".medusa/server/**",
+    "bin/**"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    "./workflows": "./.medusa/server/src/workflows/index.js",
+    "./nodes": "./.medusa/server/src/nodes/index.js",
+    "./expression": "./.medusa/server/src/expression/index.js",
+    "./types": "./.medusa/server/src/types/index.js",
+    "./.medusa/server/src/modules/*": "./.medusa/server/src/modules/*/index.js",
+    "./modules/*": "./.medusa/server/src/modules/*/index.js",
+    "./admin": {
+      "import": "./.medusa/server/src/admin/index.mjs",
+      "require": "./.medusa/server/src/admin/index.js",
+      "default": "./.medusa/server/src/admin/index.js"
+    },
+    "./*": "./.medusa/server/src/*.js"
+  },
+  "keywords": [
+    "medusa",
+    "medusa-v2",
+    "medusa-plugin",
+    "medusa-plugin-other",
+    "automation",
+    "workflow"
+  ],
+  "scripts": {
+    "build": "medusa plugin:build",
+    "dev": "medusa plugin:develop",
+    "db:generate": "medusa plugin:db:generate",
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --config jest.integration.config.js --runInBand --forceExit"
+  },
+  "devDependencies": {
+    "@medusajs/admin-sdk": "2.22.6",
+    "@medusajs/cli": "2.22.6",
+    "@medusajs/framework": "2.22.6",
+    "@medusajs/icons": "2.22.6",
+    "@medusajs/js-sdk": "2.22.6",
+    "@medusajs/medusa": "2.22.6",
+    "@medusajs/test-utils": "2.22.6",
+    "@medusajs/ui": "4.2.13",
+    "@swc/core": "^1.16.20",
+    "@swc/jest": "^0.2.36",
+    "@tanstack/react-query": "^5.64.2",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.20.5",
+    "@types/react": "^18.3.2",
+    "@types/react-dom": "^18.2.25",
+    "jest": "^29.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.6.2",
+    "yalc": "^1.0.0-pre.53"
+  },
+  "peerDependencies": {
+    "@medusajs/admin-sdk": "2.22.6",
+    "@medusajs/framework": "2.22.6",
+    "@medusajs/icons": "2.22.6",
+    "@medusajs/js-sdk": "2.22.6",
+    "@medusajs/medusa": "2.22.6",
+    "@medusajs/ui": "4.2.13",
+    "@tanstack/react-query": "^5.64.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "@medusajs/admin-sdk": {
+      "optional": true
+    },
+    "@medusajs/icons": {
+      "optional": true
+    },
+    "@medusajs/js-sdk": {
+      "optional": true
+    },
+    "@medusajs/ui": {
+      "optional": true
+    },
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "typescript": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.12.1",
+    "cron-parser": "^5.10.2",
+    "ioredis": "^5.11.1"
+  },
+  "bin": {
+    "medusa-automations": "bin/cli.js"
+  }
+}

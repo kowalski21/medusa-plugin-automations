@@ -1,0 +1,35 @@
+import {
+  defineMiddlewares,
+  validateAndTransformBody,
+} from "@medusajs/framework/http"
+import { AdminUpdateWorkflowOverride } from "./admin/automation-workflows/validators"
+import {
+  AdminCreateAutomation,
+  AdminRunAutomation,
+  AdminUpdateAutomation,
+} from "./admin/automations/validators"
+
+export default defineMiddlewares({
+  routes: [
+    {
+      method: ["POST"],
+      matcher: "/admin/automations",
+      middlewares: [validateAndTransformBody(AdminCreateAutomation)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automations/:id",
+      middlewares: [validateAndTransformBody(AdminUpdateAutomation)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automation-workflows/:id",
+      middlewares: [validateAndTransformBody(AdminUpdateWorkflowOverride)],
+    },
+    {
+      method: ["POST"],
+      matcher: "/admin/automations/:id/run",
+      middlewares: [validateAndTransformBody(AdminRunAutomation)],
+    },
+  ],
+})

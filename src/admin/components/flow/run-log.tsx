@@ -1,0 +1,117 @@
+import { StatusBadge, Text } from "@medusajs/ui"
+import type { AutomationRun } from "../../lib/api"
+import { duration } from "../../lib/run-status"
+import { Countdown } from "./countdown"
+
+const COLOR = { success: "green", failed: "red", waiting: "orange" } as const
+
+const preview = (value: unknown, max = 90) => {
+  if (value === undefined) return ""
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+type Props = {
+  run: AutomationRun
+  selectedId: string | null
+  onSelect: (nodeId: string) => void
+}
+
+/** One line per node that ran, in the order they ran. */
+export function RunLog({ run, selectedId, onSelect }: Props) {
+  const items = run.node_runs?.items ?? []
+  const total = run.finished_at ? duration({ started_at: run.created_at, finished_at: run.finished_at }) : null
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 24px", flexWrap: "wrap" }}>
+        <Text size="small" weight="plus">Run log</Text>
+        <StatusBadge color={run.status === "success" ? "green" : run.status === "failed" ? "red" : "orange"}>
+          {run.status}
+        </StatusBadge>
+        <Text size="xsmall" className="text-ui-fg-subtle">
+          {new Date(run.created_at).toLocaleString()}
+          {total ? ` · ${total}` : ""}
+          {` · ${run.trigger?.type ?? "manual"}`}
+        </Text>
+        {run.status === "waiting" && run.waiting_until && (
+          <Text size="xsmall" className="text-ui-fg-subtle">
+            · <Countdown until={run.waiting_until} />
+          </Text>
+        )}
+      </div>
+
+      {run.error && (
+        <Text size="small" className="text-ui-fg-error" style={{ padding: "0 24px 8px", wordBreak: "break-word" }}>
+          {run.error}
+        </Text>
+      )}
+
+      {items.length === 0 ? (
+        <Text size="small" className="text-ui-fg-subtle" style={{ padding: "0 24px 12px" }}>
+          {run.status === "running" ? "Starting…" : "No node ran."}
+        </Text>
+      ) : (
+        <div style={{ maxHeight: 220, overflowY: "auto" }}>
+          {items.map((item, index) => (
+            <div key={`${item.node_id}:${index}`}>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => onSelect(item.node_id)}
+              onKeyDown={(e) => e.key === "Enter" && onSelect(item.node_id)}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "28px 180px 90px 70px 1fr",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 24px",
+                cursor: "pointer",
+                fontSize: 12,
+                borderTop: "1px solid var(--border-base, #e4e4e7)",
+                background: item.node_id === selectedId ? "var(--bg-base-pressed, #f4f4f5)" : undefined,
+              }}
+            >
+              <span style={{ color: "var(--fg-muted, #a1a1aa)" }}>{index + 1}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.node_name}</span>
+              <StatusBadge color={COLOR[item.status]}>{item.status}</StatusBadge>
+              <span style={{ color: "var(--fg-subtle, #71717a)" }}>{duration(item) ?? ""}</span>
+              <span
+                style={{
+                  fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+                  fontSize: 11,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  color: item.error ? "var(--fg-error, #dc2626)" : "var(--fg-subtle, #71717a)",
+                }}
+                title={item.error ?? preview(item.output, 400)}
+              >
+                {item.error ?? (item.logs?.length ? "logged ↓" : (item.branch && item.branch !== "main" ? `→ ${item.branch}  ` : "") + preview(item.output))}
+              </span>
+            </div>
+            {item.logs?.length ? (
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "6px 24px 8px 60px",
+                  maxHeight: 160,
+                  overflow: "auto",
+                  fontSize: 11,
+                  lineHeight: "16px",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                  background: "var(--bg-subtle, #fafafa)",
+                  color: "var(--fg-base, #18181b)",
+                }}
+              >
+                {item.logs.join("\n")}
+              </pre>
+            ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

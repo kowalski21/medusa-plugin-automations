@@ -1,0 +1,98 @@
+export const AUTOMATION_MODULE = "automation"
+
+export const RUN_AUTOMATION_WORKFLOW_ID = "run-automation"
+
+/** Durable automations run as `automation-<id>-v<version>` workflows. */
+export const DURABLE_WORKFLOW_PREFIX = "automation-"
+
+export type AutomationTriggerType = "manual" | "event" | "webhook" | "cron"
+
+export type AutomationRunStatus = "running" | "waiting" | "success" | "failed"
+
+/**
+ * `simple` interprets the graph inside one workflow step. `durable` compiles
+ * each version of the graph into its own workflow with one step per node,
+ * which adds per-node retries, timeouts, compensation, waits and crash
+ * recovery, but requires the graph to be acyclic.
+ */
+export type AutomationExecutionMode = "simple" | "durable"
+
+/** Per-node settings, honoured in durable mode only. */
+export type AutomationNodeOptions = {
+  /** Extra attempts after the first failure. */
+  max_retries?: number
+  /** Seconds between attempts. */
+  retry_interval?: number
+  /** Seconds before an attempt is failed. */
+  timeout_seconds?: number
+}
+
+export type AutomationNode = {
+  /** Unique within the graph; referenced by connections. */
+  id: string
+  /** Unique, human readable; referenced from expressions as `$('Name')`. */
+  name: string
+  /** A registered node type, e.g. `http_request`. */
+  type: string
+  /** Node settings. String values starting with `=` are expressions. */
+  parameters?: Record<string, unknown>
+  options?: AutomationNodeOptions
+}
+
+export type AutomationConnection = {
+  source: string
+  target: string
+  /** The source node's output to follow. Defaults to `main`. */
+  output?: string
+}
+
+export type AutomationGraph = {
+  nodes: AutomationNode[]
+  connections: AutomationConnection[]
+}
+
+/** Who started a run through a Run automation node, and the automations on the way here. */
+export type AutomationTriggerParent = {
+  automation_id: string
+  run_id?: string
+  node_id?: string
+  /** Ids of the automations that led here, outermost first, ending with the parent. */
+  chain: string[]
+}
+
+export type AutomationTrigger = {
+  /** `automation` means another automation started this one with a Run automation node. */
+  type: AutomationTriggerType | "automation"
+  /** The event name for event triggers. For cron triggers: data is `{ scheduled_for, cron, timezone }`. */
+  name?: string
+  /** Event payload, webhook body, or manual input. */
+  data: unknown
+  /** Set when `type` is `automation`. */
+  parent?: AutomationTriggerParent
+}
+
+export type NodeRun = {
+  node_id: string
+  node_name: string
+  node_type: string
+  status: "success" | "failed" | "waiting"
+  input: unknown
+  output?: unknown
+  branch?: string
+  /** Text the node printed (the `log` node), shown in the run log. */
+  logs?: string[]
+  error?: string
+  started_at: string
+  finished_at: string
+}
+
+export type RunAutomationInput = {
+  automation_id: string
+  trigger: AutomationTrigger
+}
+
+export type RunAutomationOutput = {
+  run_id: string
+  status: AutomationRunStatus
+  error?: string
+}

@@ -1,0 +1,296 @@
+import {
+  Adjustments,
+  ArrowUturnLeft,
+  Bolt,
+  Clock,
+  CodeBranch,
+  GlobeEurope,
+  MagnifyingGlass,
+  PlaySolid,
+  XCircle,
+  Tag,
+  BellAlert,
+  ArrowUpRightOnBox,
+} from "@medusajs/icons"
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
+import type { ReactNode } from "react"
+import type { AutomationNode } from "../../../types"
+import type { NodeState } from "../../lib/run-status"
+import { NODE_HEIGHT, NODE_WIDTH } from "../../lib/layout"
+import { Countdown } from "./countdown"
+
+export type CardData = {
+  node: AutomationNode
+  title: string
+  subtitle: string | null
+  outputs: string[]
+  state: NodeState
+  unreachable: boolean
+  canRollback: boolean
+  /** How many times the node ran in the selected run, when more than once. */
+  runs: number
+  durable: boolean
+  selected: boolean
+  /** Problems the server found with this node when saving. */
+  errors?: string[]
+  editable?: boolean
+  /** The run is executing this node now. */
+  pulsing?: boolean
+  /** When a waiting node resumes; shown as a countdown. */
+  waitingUntil?: string | null
+}
+
+export type CardNode = Node<CardData, "automation">
+
+type Kind = "trigger" | "logic" | "data" | "network" | "time" | "workflow"
+
+/** Tile colours by kind of node: an icon colour and a soft wash behind it. */
+const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
+  trigger: { color: "#d97706", wash: "rgba(245,158,11,0.16)" },
+  logic: { color: "#7c3aed", wash: "rgba(139,92,246,0.15)" },
+  data: { color: "#2563eb", wash: "rgba(59,130,246,0.15)" },
+  network: { color: "#059669", wash: "rgba(16,185,129,0.15)" },
+  time: { color: "#ea580c", wash: "rgba(249,115,22,0.16)" },
+  workflow: { color: "#71717a", wash: "rgba(113,113,122,0.15)" },
+}
+
+const kindOf = (type: string): Kind => {
+  if (type === "trigger") return "trigger"
+  if (["if", "switch", "stop"].includes(type)) return "logic"
+  if (["set", "query", "metadata", "log"].includes(type)) return "data"
+  if (["http_request", "emit_event", "run_automation"].includes(type)) return "network"
+  if (type === "wait") return "time"
+  return "workflow"
+}
+
+const STATE_STYLE: Record<NodeState, { border: string; badge: string | null; glyph: string; label: string | null }> = {
+  idle: { border: "var(--border-base, #e4e4e7)", badge: null, glyph: "", label: null },
+  success: { border: "var(--tag-green-icon, #10b981)", badge: "var(--tag-green-icon, #10b981)", glyph: "✓", label: "Succeeded" },
+  failed: { border: "var(--tag-red-icon, #ef4444)", badge: "var(--tag-red-icon, #ef4444)", glyph: "✕", label: "Failed" },
+  waiting: { border: "var(--tag-orange-icon, #f59e0b)", badge: "var(--tag-orange-icon, #f59e0b)", glyph: "…", label: "Waiting" },
+  skipped: { border: "var(--border-base, #e4e4e7)", badge: null, glyph: "", label: "Did not run" },
+}
+
+const iconFor = (type: string): ReactNode => {
+  if (type === "trigger") return <Bolt />
+  if (type === "if") return <CodeBranch />
+  if (type === "wait") return <Clock />
+  if (type === "switch") return <CodeBranch />
+  if (type === "stop") return <XCircle />
+  if (type === "query") return <MagnifyingGlass />
+  if (type === "emit_event") return <BellAlert />
+  if (type === "run_automation") return <ArrowUpRightOnBox />
+  if (type === "metadata") return <Tag />
+  if (type === "http_request") return <GlobeEurope />
+  if (type === "run_workflow" || type.startsWith("workflow:")) return <PlaySolid />
+  return <Adjustments />
+}
+
+const trim = (value: string, max: number) =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value
+
+/** The one line under the title: the part of the settings that says most. */
+export function describeNode(node: AutomationNode): string | null {
+  const p = node.parameters ?? {}
+  const text = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value))
+
+  switch (node.type) {
+    case "if":
+      return p.condition ? trim(text(p.condition).replace(/^=/, ""), 42) : null
+    case "switch":
+      return p.value !== undefined ? trim(text(p.value).replace(/^=/, ""), 42) : null
+    case "stop":
+      return p.fail ? trim(`fail: ${text(p.message)}`, 44) : p.message ? trim(text(p.message), 44) : "ends this path"
+    case "query":
+      return p.entity ? trim(text(p.entity), 44) : null
+    case "emit_event":
+      return p.name ? trim(text(p.name), 44) : null
+    case "metadata":
+      return p.entity && p.operation ? trim(`${text(p.operation)} ${text(p.entity)}`, 44) : null
+    case "http_request":
+      return p.url ? trim(`${text(p.method) || "GET"} ${text(p.url)}`, 44) : null
+    case "run_automation":
+      return p.automation_id ? (p.wait === false ? "starts, does not wait" : "waits for the result") : null
+    case "run_workflow":
+      return p.workflow_id ? trim(text(p.workflow_id), 44) : null
+    case "wait":
+      return p.until ? `until ${trim(text(p.until), 30)}` : p.seconds ? `${text(p.seconds)} seconds` : null
+    case "set": {
+      const count = Object.keys((p.values as object) ?? {}).length
+      return count ? `${count} field${count === 1 ? "" : "s"}` : null
+    }
+    default:
+      if (node.type.startsWith("workflow:")) {
+        return trim(node.type.slice("workflow:".length), 44)
+      }
+      return null
+  }
+}
+
+/** A small round marker on a corner of the tile. */
+const Badge = ({ corner, background, title, children }: { corner: string; background: string; title?: string; children: ReactNode }) => (
+  <span
+    title={title}
+    style={{
+      position: "absolute",
+      ...(corner === "tr" ? { top: -7, right: -7 } : corner === "tl" ? { top: -7, left: -7 } : { bottom: -7, right: -7 }),
+      minWidth: 18,
+      height: 18,
+      padding: "0 4px",
+      boxSizing: "border-box",
+      borderRadius: 999,
+      background,
+      color: "#fff",
+      fontSize: 10,
+      fontWeight: 700,
+      lineHeight: "18px",
+      textAlign: "center",
+      border: "2px solid var(--bg-base, #fff)",
+      boxShadow: "0 1px 2px rgba(0,0,0,.2)",
+    }}
+  >
+    {children}
+  </span>
+)
+
+/** What starts the automation, for the line under the trigger tile. */
+export function describeTrigger(automation: {
+  trigger_type: string
+  trigger_event: string | null
+  trigger_cron: string | null
+  trigger_timezone: string | null
+}): string {
+  switch (automation.trigger_type) {
+    case "cron":
+      return trim(`${automation.trigger_cron ?? ""} ${automation.trigger_timezone ?? "UTC"}`.trim(), 40)
+    case "event":
+      return trim(automation.trigger_event ?? "event", 40)
+    default:
+      return automation.trigger_type
+  }
+}
+
+export function NodeCard({ data }: NodeProps<CardNode>) {
+  const style = STATE_STYLE[data.state]
+  const kind = KIND_STYLE[kindOf(data.node.type)]
+  const isTrigger = data.node.type === "trigger"
+  const options = data.node.options
+  const dimmed = data.state === "skipped" || data.unreachable
+  const hasErrors = Boolean(data.errors?.length)
+  const outputs = data.outputs.length
+  const height = NODE_HEIGHT + Math.max(0, outputs - 2) * 24
+  const portSize = data.editable ? 12 : 9
+  const port = { background: "var(--fg-muted, #a1a1aa)", width: portSize, height: portSize, border: "2px solid var(--bg-base, #fff)" }
+  const extras = [
+    data.canRollback && data.durable ? "undoable: undone by its own compensation if a later node fails" : null,
+    options?.max_retries ? `${options.max_retries} retries` : null,
+    options?.timeout_seconds ? `${options.timeout_seconds}s timeout` : null,
+  ].filter(Boolean) as string[]
+
+  return (
+    <div style={{ width: NODE_WIDTH, height, position: "relative", opacity: dimmed ? 0.5 : 1 }}>
+      <div
+        className={data.pulsing ? "automation-pulse" : undefined}
+        style={{
+          position: "absolute",
+          inset: 0,
+          boxSizing: "border-box",
+          // the trigger is rounded on its left: "the flow starts here"
+          borderRadius: isTrigger ? "36px 16px 16px 36px" : 16,
+          background: `linear-gradient(${kind.wash}, ${kind.wash}), var(--bg-base, #fff)`,
+          color: kind.color,
+          border: `${data.state === "idle" && !hasErrors && !data.pulsing ? 1.5 : 2.5}px ${data.unreachable ? "dashed" : "solid"} ${
+            hasErrors ? "var(--tag-red-icon, #ef4444)" : data.pulsing ? "var(--tag-orange-icon, #f59e0b)" : style.border
+          }`,
+          boxShadow: data.selected
+            ? "0 0 0 3px var(--bg-interactive, #3b82f6)"
+            : "var(--elevation-card-rest, 0 1px 2px rgba(0,0,0,0.08))",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        title={extras.length ? extras.join("\n") : undefined}
+      >
+        <span style={{ display: "flex", transform: "scale(1.9)" }}>{iconFor(data.node.type)}</span>
+
+        {style.badge && (
+          <Badge corner="tr" background={style.badge} title={style.label ?? undefined}>{style.glyph}</Badge>
+        )}
+        {hasErrors && (
+          <Badge corner="tl" background="var(--tag-red-icon, #ef4444)" title={data.errors!.join("\n")}>!</Badge>
+        )}
+        {!hasErrors && data.runs > 1 && (
+          <Badge corner="tl" background="var(--fg-muted, #71717a)" title={`Ran ${data.runs} times`}>×{data.runs}</Badge>
+        )}
+        {extras.length > 0 && (
+          <Badge corner="br" background="var(--fg-muted, #71717a)" title={extras.join("\n")}>
+            <ArrowUturnLeft style={{ width: 9, height: 9, verticalAlign: "-1px" }} />
+          </Badge>
+        )}
+      </div>
+
+      {!isTrigger && <Handle type="target" position={Position.Left} style={port} />}
+
+      {data.outputs.map((output, index) => {
+        const top = outputs === 1 ? "50%" : `${((index + 1) * 100) / (outputs + 1)}%`
+        return (
+          <Handle key={output} id={output} type="source" position={Position.Right} style={{ ...port, top }}>
+            {outputs > 1 && (
+              <span
+                style={{
+                  position: "absolute",
+                  left: 12,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  fontSize: 10,
+                  color: "var(--fg-subtle, #71717a)",
+                  background: "var(--bg-base, #fff)",
+                  padding: "0 3px",
+                  borderRadius: 4,
+                  pointerEvents: "none",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {output}
+              </span>
+            )}
+          </Handle>
+        )
+      })}
+
+      <div
+        style={{
+          position: "absolute",
+          top: height + 8,
+          left: "50%",
+          transform: "translateX(-50%)",
+          width: 150,
+          textAlign: "center",
+          lineHeight: "15px",
+        }}
+      >
+        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--fg-base, #18181b)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {data.title}
+        </div>
+        {data.subtitle && (
+          <div style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 10.5, color: "var(--fg-subtle, #71717a)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {data.subtitle}
+          </div>
+        )}
+        {data.state === "waiting" && data.waitingUntil && (
+          <div style={{ marginTop: 3, color: "var(--tag-orange-text, #b45309)", fontSize: 10.5, fontWeight: 600 }}>
+            <Countdown until={data.waitingUntil} />
+          </div>
+        )}
+        {data.unreachable && (
+          <div style={{ fontSize: 10.5, color: "var(--fg-muted, #a1a1aa)" }}>never runs</div>
+        )}
+        {hasErrors && (
+          <div style={{ fontSize: 10.5, color: "var(--tag-red-text, #b91c1c)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={data.errors!.join("\n")}>
+            {data.errors!.length === 1 ? data.errors![0] : `${data.errors!.length} problems`}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

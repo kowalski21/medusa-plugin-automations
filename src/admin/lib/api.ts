@@ -1,0 +1,337 @@
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
+import type {
+  AutomationExecutionMode,
+  AutomationGraph,
+  AutomationRunStatus,
+  AutomationTrigger,
+  NodeRun,
+} from "../../types"
+import { sdk } from "./sdk"
+
+export type Automation = {
+  id: string
+  name: string
+  description: string | null
+  is_active: boolean
+  trigger_type: "manual" | "event" | "webhook" | "cron"
+  trigger_event: string | null
+  trigger_cron: string | null
+  trigger_timezone: string | null
+  /** Another automation that runs when a run of this one fails. */
+  error_automation_id: string | null
+  /** When a cron automation fires next; null when it is inactive or not on a schedule. */
+  next_run_at: string | null
+  execution_mode: AutomationExecutionMode
+  version: number
+  variables: Record<string, unknown> | null
+  /** `layout` holds the positions the editor saved, by node id. */
+  metadata: Record<string, unknown> | null
+  graph: AutomationGraph
+}
+
+export type AutomationRun = {
+  id: string
+  status: AutomationRunStatus
+  error: string | null
+  execution_mode: AutomationExecutionMode
+  version: number | null
+  trigger: AutomationTrigger
+  node_runs: { items: NodeRun[] }
+  /** Set while the run is waiting: when the wait node resumes it. */
+  waiting_until: string | null
+  created_at: string
+  finished_at: string | null
+}
+
+import type { OutputsFrom } from "../../nodes/outputs"
+
+export type NodeTypeInfo = {
+  type: string
+  label: string
+  description: string | null
+  outputs: string[]
+  /** Outputs named by the node's settings (a switch has one per case). */
+  outputs_from: OutputsFrom | null
+  durable_only: boolean
+  /** JSON Schema of the node's settings, when it has one. */
+  parameters: JsonSchema | null
+}
+
+export type JsonSchema = Record<string, any>
+
+export type WorkflowOverride = {
+  label?: string | null
+  description?: string | null
+  category?: string | null
+  hidden?: boolean
+  input?: JsonSchema | null
+  output?: JsonSchema | null
+  definitions?: Record<string, JsonSchema> | null
+}
+
+export type WorkflowDetail = WorkflowInfo & {
+  input: JsonSchema | null
+  output: JsonSchema | null
+  definitions: Record<string, JsonSchema>
+  /** What discovery found, before any change. */
+  discovered: {
+    input: JsonSchema | null
+    output: JsonSchema | null
+    definitions: Record<string, JsonSchema>
+  }
+  override: WorkflowOverride | null
+}
+
+export type WorkflowInfo = {
+  id: string
+  node_type: string
+  label: string
+  category: string | null
+  summary: string | null
+  can_rollback: boolean
+  typed: boolean
+  hidden: boolean
+  source: string
+  description: string | null
+  customized: boolean
+  steps: { name: string; compensable: boolean }[]
+  required_modules: string[]
+  hooks: string[]
+}
+
+const isActive = (status?: AutomationRunStatus) =>
+  status === "running" || status === "waiting"
+
+export const useAutomation = (id: string) =>
+  useQuery({
+    queryKey: ["automation", id],
+    queryFn: () =>
+      sdk.client.fetch<{ automation: Automation }>(`/admin/automations/${id}`),
+  })
+
+/** Recent runs, newest first. Polls while the newest run is still going. */
+export const useAutomationRuns = (id: string) =>
+  useQuery({
+    queryKey: ["automation-runs", id],
+    queryFn: () =>
+      sdk.client.fetch<{ runs: AutomationRun[]; count: number }>(
+        `/admin/automations/${id}/runs`,
+        { query: { limit: 30 } }
+      ),
+    refetchInterval: (query) =>
+      isActive(query.state.data?.runs[0]?.status) ? 2000 : false,
+  })
+
+export const useNodeTypes = () =>
+  useQuery({
+    queryKey: ["automation-node-types"],
+    staleTime: 5 * 60_000,
+    queryFn: () =>
+      sdk.client.fetch<{ node_types: NodeTypeInfo[] }>("/admin/automation-nodes"),
+  })
+
+/** Every workflow, hidden ones too: an existing automation may use them. */
+export const useWorkflowCatalog = () =>
+  useQuery({
+    queryKey: ["automation-workflows"],
+    staleTime: 5 * 60_000,
+    queryFn: () =>
+      sdk.client.fetch<{ workflows: WorkflowInfo[] }>(
+        "/admin/automation-workflows",
+        { query: { include_hidden: "true" } }
+      ),
+  })
+
+export type SavedLayout = Record<string, { x: number; y: number }>
+
+export const savedLayout = (automation: Automation): SavedLayout => {
+  const layout = automation.metadata?.layout
+  return layout && typeof layout === "object" ? (layout as SavedLayout) : {}
+}
+
+/** Saves a graph (when it changed) and where the nodes sit. */
+export const useSaveAutomation = (id: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      graph?: AutomationGraph
+      layout: SavedLayout
+      metadata: Automation["metadata"]
+    }) =>
+      sdk.client.fetch<{ automation: Automation }>(`/admin/automations/${id}`, {
+        method: "POST",
+        body: {
+          ...(input.graph ? { graph: input.graph } : {}),
+          metadata: { ...(input.metadata ?? {}), layout: input.layout },
+        },
+      }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["automation", id] }),
+        client.invalidateQueries({ queryKey: ["automation-versions", id] }),
+      ]),
+  })
+}
+
+/** A workflow's input schema, for the settings form of its node. */
+export const useWorkflowDetail = (workflowId: string | undefined) =>
+  useQuery({
+    queryKey: ["automation-workflow", workflowId],
+    enabled: Boolean(workflowId),
+    staleTime: 60_000,
+    queryFn: () =>
+      sdk.client.fetch<{ workflow: WorkflowDetail }>(
+        `/admin/automation-workflows/${encodeURIComponent(workflowId!)}`
+      ),
+  })
+
+/** The output schemas of several workflows at once, by workflow id. */
+export const useWorkflowOutputs = (workflowIds: string[]) => {
+  const results = useQueries({
+    queries: workflowIds.map((workflowId) => ({
+      queryKey: ["automation-workflow", workflowId],
+      staleTime: 60_000,
+      queryFn: () =>
+        sdk.client.fetch<{ workflow: WorkflowDetail }>(
+          `/admin/automation-workflows/${encodeURIComponent(workflowId)}`
+        ),
+    })),
+  })
+  const map = new Map<string, { output: JsonSchema | null; definitions: Record<string, JsonSchema> }>()
+  results.forEach((result, index) => {
+    if (result.data) {
+      map.set(workflowIds[index], {
+        output: result.data.workflow.output,
+        definitions: result.data.workflow.definitions,
+      })
+    }
+  })
+  return map
+}
+
+/** Runs the saved automation now with the given trigger data. */
+export const useRunAutomation = (id: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (data: unknown) =>
+      sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/run`, {
+        method: "POST",
+        body: { data },
+      }),
+    // the new run is in the list before the caller selects it
+    onSuccess: () => client.invalidateQueries({ queryKey: ["automation-runs", id] }),
+  })
+}
+
+const refreshCatalog = (client: ReturnType<typeof useQueryClient>, workflowId: string) =>
+  Promise.all([
+    client.invalidateQueries({ queryKey: ["automation-workflow", workflowId] }),
+    client.invalidateQueries({ queryKey: ["automation-workflows"] }),
+  ])
+
+/** Changes how a workflow is shown or what its input is. `null` clears a field. */
+export const useSaveWorkflowOverride = (workflowId: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (changes: WorkflowOverride) =>
+      sdk.client.fetch<{ workflow: WorkflowDetail }>(
+        `/admin/automation-workflows/${encodeURIComponent(workflowId)}`,
+        { method: "POST", body: changes }
+      ),
+    onSuccess: () => refreshCatalog(client, workflowId),
+  })
+}
+
+/** Goes back to what discovery found. */
+export const useResetWorkflowOverride = (workflowId: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () =>
+      sdk.client.fetch<{ workflow: WorkflowDetail }>(
+        `/admin/automation-workflows/${encodeURIComponent(workflowId)}`,
+        { method: "DELETE" }
+      ),
+    onSuccess: () => refreshCatalog(client, workflowId),
+  })
+}
+
+/** Hides or shows a workflow in the palette from the catalog list. */
+export const useToggleWorkflowHidden = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) =>
+      sdk.client.fetch(`/admin/automation-workflows/${encodeURIComponent(id)}`, {
+        method: "POST",
+        body: { hidden },
+      }),
+    onSuccess: (_data, { id }) => refreshCatalog(client, id),
+  })
+}
+
+export type VersionSummary = {
+  version: number
+  created_at: string
+  nodes: number
+  connections: number
+  diff: {
+    added_nodes: string[]
+    removed_nodes: string[]
+    changed_nodes: string[]
+    added_connections: number
+    removed_connections: number
+  }
+  /** What changed from the version before, e.g. "+1 node, 2 changed". */
+  summary: string
+}
+
+/** The saved versions of an automation, newest first. */
+export const useAutomationVersions = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: ["automation-versions", id],
+    enabled,
+    queryFn: () =>
+      sdk.client.fetch<{ versions: VersionSummary[]; current: number }>(
+        `/admin/automations/${id}/versions`
+      ),
+  })
+
+/** One saved graph. Versions never change, so it is fetched once. */
+export const useAutomationVersion = (id: string, version: number | undefined) =>
+  useQuery({
+    queryKey: ["automation-version", id, version],
+    enabled: version !== undefined,
+    staleTime: Infinity,
+    queryFn: () =>
+      sdk.client.fetch<{ version: { version: number; created_at: string; graph: AutomationGraph } }>(
+        `/admin/automations/${id}/versions/${version}`
+      ),
+  })
+
+/** Saves an old graph again; it becomes a new version. */
+export const useRestoreVersion = (id: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (graph: AutomationGraph) =>
+      sdk.client.fetch<{ automation: Automation }>(`/admin/automations/${id}`, {
+        method: "POST",
+        body: { graph },
+      }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["automation", id] }),
+        client.invalidateQueries({ queryKey: ["automation-versions", id] }),
+      ]),
+  })
+}
+
+/** Whether a cron schedule is valid and when it would fire next. */
+export const useCronPreview = (cron: string, timezone: string) =>
+  useQuery({
+    queryKey: ["cron-preview", cron, timezone],
+    enabled: Boolean(cron.trim()),
+    queryFn: () =>
+      sdk.client.fetch<{ valid: boolean; error: string | null; next: string[] }>(
+        "/admin/automations/cron-preview",
+        { query: { cron: cron.trim(), timezone: timezone.trim() } }
+      ),
+  })
