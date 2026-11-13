@@ -30,6 +30,9 @@ export const GET = async (
           input: waiting.input,
           requested_at: waiting.started_at,
           expires_at: run.waiting_until ?? null,
+          remind_at: waiting.pending!.remind_at ?? null,
+          reminded_at: waiting.pending!.reminded_at ?? null,
+          reminder_error: waiting.pending!.reminder_error ?? null,
         }]
       : []
   })

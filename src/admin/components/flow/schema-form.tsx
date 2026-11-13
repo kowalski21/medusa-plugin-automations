@@ -287,7 +287,8 @@ function ObjectFields({ schema, definitions, value, onChange, depth }: GroupProp
     (name) => required.has(name) || value[name] !== undefined || added.includes(name)
   )
   const unknown = Object.keys(value).filter((name) => !(name in properties))
-  const remaining = Object.keys(properties).filter((name) => !shown.includes(name))
+  // older settings that are kept working are not offered for new use
+  const remaining = Object.keys(properties).filter((name) => !shown.includes(name) && !properties[name].deprecated)
 
   const set = (name: string, next: unknown) => {
     const copy = { ...value }

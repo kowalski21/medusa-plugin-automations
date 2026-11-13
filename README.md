@@ -397,7 +397,7 @@ retries this node starts the other automation again.
 | `merge` | `mode` (`append`, `merge_objects`, `by_position`, `by_field`), `field`, `join` (`inner`, `left`, `outer`) | waits for every node that connects to it, then combines what they delivered. See Merge |
 | `send_email` | `to` (address, comma list or array), `template`, `data`, `subject`/`html`/`text`, `from`, `channel` (default `email`) | the input with `notification_id` added; sends through Medusa's notification module, one notification per address. It needs a notification provider for the channel in `medusa-config` and fails with a message that says so if there is none. A durable retry sends again |
 | `respond_to_webhook` | `status` (200-599, default 200), `body` (default: the input), `headers` | `{ status, headers, body }`; see Answering a webhook |
-| `approval` | `title`, `message`, `timeout_hours` (default 168, at most 2160) | durable mode only; the input with `approval` added, on output `approved`, `rejected` or `timed_out`. See Human approval |
+| `approval` | `title`, `message`, `timeout` and `timeout_unit` (`minutes`, `hours` (default) or `days`; default 7 days, 1 minute to 90 days), `reminder_after` and `reminder_unit`, `reminder_to`, `reminder_template` | durable mode only; the input with `approval` added, on output `approved`, `rejected` or `timed_out`. See Human approval |
 
 `http_request` refuses loopback, private and link-local addresses, does not
 follow redirects and reads at most 1 MB. The hostname is checked before the
@@ -478,6 +478,29 @@ decided_at }` (`decided_by` is the admin user's id). When nobody decides within
 `timeout_hours` it continues through `timed_out` with `decision: "timed_out"`.
 Use `title` and `message` with expressions (`=Refund {{ $json.order }}`) to say
 what is being approved.
+
+**Time limit.** `timeout` with `timeout_unit` sets how long a person has, counted from when the run
+reaches the node: `timeout: 2, timeout_unit: "days"`, or `90` with `minutes`. Without them it is 7
+days. Anything under 1 minute or over 90 days is refused (the maintenance job runs once a minute, so a
+timeout can fire up to a minute late). Both can be expressions. The old `timeout_hours` still works
+for automations saved before units existed; `timeout` wins when both are set. A run that is already
+waiting keeps the limit it started with.
+
+**Reminder.** `reminder_after` with `reminder_unit` raises a reminder part-way, if nobody has decided
+by then. It has to be shorter than the timeout. When it is due, once:
+
+- the approval shows "Reminder sent …" on the Approvals page and in the node's panel;
+- the event `automation.approval.reminder` is raised with `{ run_id, automation_id, automation_name,
+  node_id, title, message, expires_at }`, so another automation can react to it (message a channel, ping
+  a manager);
+- if `reminder_to` is set (an address, a comma list or a list), an email goes to each address through
+  the notification module. With `reminder_template` the template is filled with the same data;
+  without it a plain message is sent. If the email cannot be sent (no provider for the channel) the
+  reminder still counts as sent and the Approvals page shows why.
+
+A reminder is checked once a minute, like timeouts, so it can be up to a minute late. With several
+server processes it is claimed before it is sent, but two processes that check in the same second could
+both send it.
 
 - `GET /admin/automation-approvals` lists what is waiting.
 - `POST /admin/automations/:id/runs/:runId/approval` with `{ decision:

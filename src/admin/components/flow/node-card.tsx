@@ -158,7 +158,12 @@ export function describeNode(node: AutomationNode): string | null {
     case "respond_to_webhook":
       return `status ${p.status ?? 200}`
     case "approval":
-      return p.title ? trim(text(p.title).replace(/^=/, ""), 44) : "waits for a person"
+      {
+        const amount = p.timeout ?? p.timeout_hours
+        const unit = p.timeout !== undefined ? text(p.timeout_unit) || "hours" : "hours"
+        const limit = amount !== undefined && amount !== "" ? ` · ${text(amount)} ${unit}` : ""
+        return p.title ? trim(`${text(p.title).replace(/^=/, "")}${limit}`, 44) : `waits for a person${limit}`
+      }
     case "wait":
       return p.until ? `until ${trim(text(p.until), 30)}` : p.seconds ? `${text(p.seconds)} seconds` : null
     case "set": {

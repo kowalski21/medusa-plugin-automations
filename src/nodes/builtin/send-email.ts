@@ -1,4 +1,5 @@
-import { MedusaError, Modules } from "@medusajs/framework/utils"
+import { MedusaError } from "@medusajs/framework/utils"
+import { EMAIL, recipients, sendNotifications } from "../../notify"
 import { NodeDefinition } from "../registry"
 
 type SendEmailParameters = {
@@ -13,12 +14,6 @@ type SendEmailParameters = {
 }
 
 const isExpression = (value: unknown) => typeof value === "string" && value.startsWith("=")
-const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/
-
-function recipients(value: unknown): string[] {
-  const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[,;]/) : []
-  return list.map((entry) => String(entry).trim()).filter(Boolean)
-}
 
 /**
  * Sends a message through Medusa's notification module, so it uses whichever
@@ -70,48 +65,22 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "send_email: set a template, or a subject with a body")
     }
 
-    let notifications: any
-    try {
-      notifications = container.resolve(Modules.NOTIFICATION)
-    } catch {
-      throw new MedusaError(
-        MedusaError.Types.NOT_FOUND,
-        "send_email: the notification module is not available in this application"
-      )
-    }
-
     const channel = parameters.channel || "email"
     const content =
       parameters.subject || parameters.html || parameters.text
         ? { subject: parameters.subject, html: parameters.html, text: parameters.text }
         : undefined
-    const data = parameters.data === undefined ? input : parameters.data
-    const payload = to.map((address) => ({
-      to: address,
+    const ids = await sendNotifications(container, {
+      to,
       channel,
-      template: parameters.template || "",
-      data: data && typeof data === "object" ? data : { value: data },
-      ...(parameters.from ? { from: parameters.from } : {}),
-      ...(content ? { content } : {}),
-      trigger_type: "automation",
+      template: parameters.template,
+      data: parameters.data === undefined ? input : parameters.data,
+      from: parameters.from,
+      content,
       resource_id: run_id ?? automation.id,
-      resource_type: "automation_run",
-    }))
+      label: "send_email",
+    })
 
-    let created: any
-    try {
-      created = await notifications.createNotifications(payload)
-    } catch (error: any) {
-      const message = String(error?.message ?? error)
-      throw new MedusaError(
-        MedusaError.Types.UNEXPECTED_STATE,
-        /provider/i.test(message) && /channel/i.test(message)
-          ? `send_email: no notification provider is set up for the "${channel}" channel`
-          : `send_email: ${message}`
-      )
-    }
-
-    const ids = (Array.isArray(created) ? created : [created]).map((n: any) => n?.id).filter(Boolean)
     const base = input && typeof input === "object" && !Array.isArray(input) ? (input as object) : { value: input }
     return {
       output: { ...base, notification_id: ids[0] ?? null, ...(ids.length > 1 ? { notification_ids: ids } : {}) },

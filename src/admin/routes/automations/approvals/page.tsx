@@ -43,7 +43,15 @@ const ApprovalsPage = () => {
                 {approval.expires_at ? <> · <Countdown until={approval.expires_at} prefix="times out in " /></> : null}
               </Text>
             </div>
-            <ApprovalForm automationId={approval.automation_id} runId={approval.run_id} title={approval.title} message={approval.message} />
+            <ApprovalForm
+              automationId={approval.automation_id}
+              runId={approval.run_id}
+              title={approval.title}
+              message={approval.message}
+              remindAt={approval.remind_at}
+              remindedAt={approval.reminded_at}
+              reminderError={approval.reminder_error}
+            />
             <details>
               <summary className="cursor-pointer text-ui-fg-subtle" style={{ fontSize: 12 }}>Data the run has</summary>
               <div style={{ marginTop: 6 }}><JsonView value={approval.input} /></div>

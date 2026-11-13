@@ -94,7 +94,17 @@ export type NodeRun = {
   /** The node was not executed: its pinned sample was used as the output. */
   pinned?: boolean
   /** Set while a waiting node needs a person: the question they are asked. */
-  pending?: { kind: "approval"; title: string; message?: string }
+  pending?: {
+    kind: "approval"; title: string; message?: string
+    /** When the reminder is due, and when it was sent (set by the maintenance job). */
+    remind_at?: string
+    reminded_at?: string
+    /** Who to email when the reminder is due, and with which template; the event is raised either way. */
+    remind_to?: string[]
+    remind_template?: string
+    /** Why the email could not be sent, if it could not. */
+    reminder_error?: string
+  }
   /** Text the node printed (the `log` node), shown in the run log. */
   logs?: string[]
   error?: string

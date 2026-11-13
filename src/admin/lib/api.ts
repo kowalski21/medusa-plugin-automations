@@ -463,6 +463,10 @@ export type ApprovalRow = {
   input: unknown
   requested_at: string
   expires_at: string | null
+  /** When the reminder is due, when it went out, and why the email failed, if it did. */
+  remind_at: string | null
+  reminded_at: string | null
+  reminder_error: string | null
 }
 
 /** The approvals runs are waiting on; refreshed every 15 s. */

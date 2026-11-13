@@ -123,7 +123,15 @@ export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workf
 
       {state === "waiting" && nodeRun?.pending?.kind === "approval" && runId && (
         <Section title="Needs a decision">
-          <ApprovalForm automationId={automation.id} runId={runId} title={nodeRun.pending.title} message={nodeRun.pending.message} />
+          <ApprovalForm
+            automationId={automation.id}
+            runId={runId}
+            title={nodeRun.pending.title}
+            message={nodeRun.pending.message}
+            remindAt={nodeRun.pending.remind_at}
+            remindedAt={nodeRun.pending.reminded_at}
+            reminderError={nodeRun.pending.reminder_error}
+          />
         </Section>
       )}
 

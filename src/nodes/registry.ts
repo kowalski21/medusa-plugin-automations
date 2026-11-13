@@ -39,7 +39,17 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
 }
 
 /** What a parked node is waiting for besides time, shown in the run log. */
-export type NodePending = { kind: "approval"; title: string; message?: string }
+export type NodePending = {
+  kind: "approval"; title: string; message?: string
+  /** When the reminder is due, and when it was sent (set by the maintenance job). */
+  remind_at?: string
+  reminded_at?: string
+  /** Who to email when the reminder is due, and with which template; the event is raised either way. */
+  remind_to?: string[]
+  remind_template?: string
+  /** Why the email could not be sent, if it could not. */
+  reminder_error?: string
+}
 
 export type NodeResult = {
   /** Becomes `$json` for the next node. Must be JSON-serialisable. */
