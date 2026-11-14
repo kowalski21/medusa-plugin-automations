@@ -97,6 +97,20 @@ function outputOf(
     const own = isObject(values) ? Object.fromEntries(Object.keys(values).map((k) => [k, ""])) : {}
     return { value: { ...(isObject(base.value) ? base.value : {}), ...own }, source: "schema" }
   }
+  if (node.type === "json") {
+    try {
+      const value = JSON.parse(String(node.parameters?.json ?? "{}")) as unknown
+      const sample = (item: unknown): unknown => {
+        if (typeof item === "string" && item.startsWith("=")) return ""
+        if (Array.isArray(item)) return item.map(sample)
+        if (isObject(item)) return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, sample(child)]))
+        return item
+      }
+      return { value: sample(value), source: "schema" }
+    } catch {
+      return NONE
+    }
+  }
   if (node.type === "if" || node.type === "wait") {
     return upstream(graph, nodeId, input, latest, seen)
   }

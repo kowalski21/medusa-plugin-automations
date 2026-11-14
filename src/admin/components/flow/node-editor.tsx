@@ -66,6 +66,79 @@ function JsonSettings({ node, onChange }: Pick<Props, "node" | "onChange">) {
   )
 }
 
+function jsonValueSummary(value: unknown): string {
+  if (Array.isArray(value)) return `Array · ${value.length} item${value.length === 1 ? "" : "s"}`
+  if (value === null) return "Null"
+  if (typeof value === "object") {
+    const count = Object.keys(value).length
+    return `Object · ${count} key${count === 1 ? "" : "s"}`
+  }
+  return `${typeof value} value`
+}
+
+function JsonNodeSettings({ node, run, onChange }: Pick<Props, "node" | "run" | "onChange">) {
+  const [text, setText] = useState(() =>
+    typeof node.parameters?.json === "string" ? node.parameters.json : "{}"
+  )
+  let value: unknown
+  let error: string | null = null
+  try {
+    value = JSON.parse(text)
+  } catch (cause) {
+    error = (cause as Error).message
+  }
+
+  const lastOutput = run?.node_runs?.items.filter((item) => item.node_id === node.id).pop()
+  const hasRunOutput = lastOutput?.status === "success" && lastOutput.output !== undefined
+  const preview = hasRunOutput ? lastOutput.output : value
+  const previewText = error ? "" : JSON.stringify(preview, null, 2)
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Label size="small" weight="plus">JSON value</Label>
+        <Text size="xsmall" className={error ? "text-ui-fg-error" : "text-ui-fg-subtle"}>
+          {error ? "Invalid JSON" : `✓ Valid JSON · ${jsonValueSummary(value)}`}
+        </Text>
+      </div>
+      <Textarea
+        rows={12}
+        value={text}
+        spellCheck={false}
+        aria-label="JSON value"
+        aria-invalid={Boolean(error)}
+        style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
+        onChange={(event) => {
+          const next = event.target.value
+          setText(next)
+          onChange({ parameters: { ...(node.parameters ?? {}), json: next } })
+        }}
+      />
+      {error ? (
+        <Text size="xsmall" className="text-ui-fg-error" role="alert">{error}</Text>
+      ) : (
+        <Text size="xsmall" className="text-ui-fg-muted">
+          Any JSON value is allowed: object, array, string, number, boolean, or null. Use expressions in string values.
+        </Text>
+      )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: "1px solid var(--border-base, #e4e4e7)", paddingTop: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <Label size="small" weight="plus">Output preview</Label>
+          <Text size="xsmall" className="text-ui-fg-subtle">JSON</Text>
+        </div>
+        {!error && (
+          <pre style={{ margin: 0, padding: 8, maxHeight: 200, overflow: "auto", fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11.5, background: "var(--bg-subtle, #fafafa)", borderRadius: 6 }}>
+            {previewText}
+          </pre>
+        )}
+        {!error && !hasRunOutput && (
+          <Text size="xsmall" className="text-ui-fg-muted">Expressions resolve when the automation runs.</Text>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const Tab = ({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) => (
   <button
     type="button"
@@ -99,6 +172,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
   const inputIsObject = chosenInput === undefined || (typeof chosenInput === "object" && chosenInput !== null && !Array.isArray(chosenInput))
 
   const isRunAutomation = node.type === "run_automation"
+  const isJsonNode = node.type === "json"
   const childId = isRunAutomation && typeof node.parameters?.automation_id === "string" ? (node.parameters.automation_id as string) : undefined
 
   let schema: JsonSchema | null = null
@@ -162,13 +236,17 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <Label size="small" weight="plus">Settings</Label>
-            <div style={{ display: "flex", gap: 4 }}>
-              <Tab active={Boolean(showForm)} onClick={() => setMode("form")}>Form</Tab>
-              <Tab active={!showForm} onClick={() => setMode("json")}>JSON</Tab>
-            </div>
+            {!isJsonNode && (
+              <div style={{ display: "flex", gap: 4 }}>
+                <Tab active={Boolean(showForm)} onClick={() => setMode("form")}>Form</Tab>
+                <Tab active={!showForm} onClick={() => setMode("json")}>JSON</Tab>
+              </div>
+            )}
           </div>
 
-          {isRunWorkflow && mode === "form" ? (
+          {isJsonNode ? (
+            <JsonNodeSettings key={node.id} node={node} run={run} onChange={onChange} />
+          ) : isRunWorkflow && mode === "form" ? (
             <>
               <WorkflowPicker
                 value={chosenId}

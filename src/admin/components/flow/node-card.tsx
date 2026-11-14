@@ -69,7 +69,7 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
   if (["if", "switch", "stop", "loop", "merge"].includes(type)) return "logic"
-  if (["set", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out"].includes(type)) return "data"
+  if (["set", "json", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"
@@ -169,6 +169,20 @@ export function describeNode(node: AutomationNode): string | null {
     case "set": {
       const count = Object.keys((p.values as object) ?? {}).length
       return count ? `${count} field${count === 1 ? "" : "s"}` : null
+    }
+    case "json": {
+      try {
+        const value = JSON.parse(String(p.json ?? "{}")) as unknown
+        if (Array.isArray(value)) return `array · ${value.length} item${value.length === 1 ? "" : "s"}`
+        if (value === null) return "null"
+        if (typeof value === "object") {
+          const count = Object.keys(value).length
+          return `object · ${count} key${count === 1 ? "" : "s"}`
+        }
+        return typeof value
+      } catch {
+        return "invalid JSON"
+      }
     }
     default:
       if (node.type.startsWith("workflow:")) {

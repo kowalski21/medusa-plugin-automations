@@ -50,6 +50,37 @@ function Printed({ text }: { text: string }) {
 
 const Json = ({ value }: { value: unknown }) => <JsonView value={value} />
 
+/** Expand serialized object/array values in settings without changing ordinary text fields. */
+function expandJsonText(value: unknown): unknown {
+  if (typeof value === "string") {
+    const source = value.trim()
+    if (!source.startsWith("{") && !source.startsWith("[")) return value
+    try {
+      return expandJsonText(JSON.parse(source))
+    } catch {
+      return value
+    }
+  }
+  if (Array.isArray(value)) return value.map(expandJsonText)
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, expandJsonText(child)]))
+  }
+  return value
+}
+
+function JsonNodeValue({ parameters }: { parameters: Record<string, unknown> }) {
+  const source = parameters.json
+  if (typeof source !== "string") {
+    return <Json value={source ?? {}} />
+  }
+
+  try {
+    return <Json value={JSON.parse(source)} />
+  } catch {
+    return <Printed text={source} />
+  }
+}
+
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
     <Text size="xsmall" weight="plus" className="text-ui-fg-subtle" style={{ textTransform: "uppercase", letterSpacing: 0.4 }}>
@@ -145,8 +176,10 @@ export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workf
         </>
       )}
 
-      <Section title="Settings">
-        <Json value={node.parameters ?? {}} />
+      <Section title={node.type === "json" ? "JSON value" : "Settings"}>
+        {node.type === "json"
+          ? <JsonNodeValue parameters={node.parameters ?? {}} />
+          : <Json value={expandJsonText(node.parameters ?? {})} />}
       </Section>
 
       {node.options && (

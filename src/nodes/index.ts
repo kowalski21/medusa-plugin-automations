@@ -3,6 +3,7 @@ import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
 import { ifNode } from "./builtin/if"
+import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
 import { loopNode } from "./builtin/loop"
 import { mergeNode } from "./builtin/merge"
@@ -21,6 +22,7 @@ import { registerNode } from "./registry"
 
 registerNode(triggerNode)
 registerNode(setNode)
+registerNode(jsonNode)
 registerNode(ifNode)
 registerNode(httpRequestNode)
 registerNode(runWorkflowNode)

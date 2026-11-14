@@ -6,9 +6,9 @@ import { loadCatalog, startOverrideRefresh } from "../../../discovery"
 import AutomationModuleService from "../service"
 
 /**
- * Runs when the module loads, before the workflow engine's workers start
- * taking jobs. Compiling here means a job for a durable automation that is
- * waiting in Redis when this process boots always finds its workflow.
+ * Sets up durable automation synchronization and defers boot compilation
+ * until onApplicationStart. Medusa registers app workflows after module
+ * loaders run, so compiling in this loader can reject valid workflow nodes.
  */
 export default async function durableLoader({
   container,
@@ -19,24 +19,28 @@ export default async function durableLoader({
     "automationModuleService"
   )
 
-  try {
-    await compileActiveVersions(service, logger)
-  } catch (error) {
-    // The tables do not exist yet while migrations are being run.
-    logger.warn(
-      `Durable automations were not compiled: ${(error as Error).message}`
-    )
-  }
+  const hooks = (service as any).__hooks ?? ((service as any).__hooks = {})
+  const previousOnApplicationStart = hooks.onApplicationStart
+  hooks.onApplicationStart = async () => {
+    await previousOnApplicationStart?.()
+    try {
+      await compileActiveVersions(service, logger)
+    } catch (error) {
+      logger.warn(
+        `Durable automations were not compiled: ${(error as Error).message}`
+      )
+    }
 
-  const redisUrl = options?.redis_url ?? process.env.REDIS_URL
-  if (redisUrl) {
-    await startSync({
-      redisUrl,
-      logger,
-      compile: async (automationId, version) => {
-        await ensureVersionCompiled(service, automationId, version)
-      },
-    })
+    const redisUrl = options?.redis_url ?? process.env.REDIS_URL
+    if (redisUrl) {
+      await startSync({
+        redisUrl,
+        logger,
+        compile: async (automationId, version) => {
+          await ensureVersionCompiled(service, automationId, version)
+        },
+      })
+    }
   }
 
   await startOverrideRefresh(service, logger)
