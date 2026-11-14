@@ -2,6 +2,7 @@ import { StatusBadge, Text } from "@medusajs/ui"
 import type { AutomationRun } from "../../lib/api"
 import { duration } from "../../lib/run-status"
 import { Countdown } from "./countdown"
+import { ErrorAlert } from "./error-alert"
 
 const COLOR = { success: "green", failed: "red", waiting: "orange", canceled: "grey" } as const
 
@@ -42,9 +43,9 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
       </div>
 
       {run.error && (
-        <Text size="small" className={run.status === "canceled" ? "text-ui-fg-subtle" : "text-ui-fg-error"} style={{ padding: "0 24px 8px", wordBreak: "break-word" }}>
-          {run.error}
-        </Text>
+        <div style={{ padding: "0 24px 8px" }}>
+          {run.status === "canceled" ? <Text size="small" className="text-ui-fg-subtle">{run.error}</Text> : <ErrorAlert>{run.error}</ErrorAlert>}
+        </div>
       )}
 
       {items.length === 0 ? (

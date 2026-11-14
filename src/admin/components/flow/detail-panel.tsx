@@ -6,6 +6,7 @@ import { duration, type NodeState } from "../../lib/run-status"
 import { ApprovalForm } from "../approval-form"
 import { Countdown } from "./countdown"
 import { JsonView } from "./json-view"
+import { ErrorAlert } from "./error-alert"
 
 const COLOR: Record<NodeState, "green" | "red" | "orange" | "grey"> = {
   idle: "grey",
@@ -145,9 +146,9 @@ export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workf
             )}
           </div>
           {nodeRun?.error && (
-            <Text size="small" className="text-ui-fg-error" style={{ wordBreak: "break-word" }}>
+            <ErrorAlert>
               {nodeRun.error}
-            </Text>
+            </ErrorAlert>
           )}
         </Section>
       )}
@@ -271,7 +272,9 @@ export function RunSummary({ automation, run, switching, onSwitchMode }: RunProp
               </Text>
             )}
             {run.error && (
-              <Text size="small" className={run.status === "canceled" ? "text-ui-fg-subtle" : "text-ui-fg-error"} style={{ wordBreak: "break-word" }}>{run.error}</Text>
+              run.status === "canceled"
+                ? <Text size="small" className="text-ui-fg-subtle" style={{ wordBreak: "break-word" }}>{run.error}</Text>
+                : <ErrorAlert>{run.error}</ErrorAlert>
             )}
           </Section>
           <Section title="Trigger data"><Json value={run.trigger?.data} /></Section>

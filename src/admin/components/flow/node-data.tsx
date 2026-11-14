@@ -2,6 +2,7 @@ import { Button, Label, StatusBadge, Text, Textarea } from "@medusajs/ui"
 import { useState } from "react"
 import type { AutomationNode, NodeRun } from "../../../types"
 import { useRunNode } from "../../lib/api"
+import { ErrorAlert } from "./error-alert"
 
 const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
 const pretty = (value: unknown) => JSON.stringify(value ?? null, null, 2)
@@ -66,7 +67,7 @@ export function NodeData({ node, automationId, lastOutput, onPin }: Props) {
         node before it). Its effects are real. Nothing is recorded in the run history.
       </Text>
 
-      {run.isError && <Text size="xsmall" className="text-ui-fg-error" style={{ wordBreak: "break-word" }}>{(run.error as Error).message}</Text>}
+      {run.isError && <ErrorAlert>{(run.error as Error).message}</ErrorAlert>}
 
       {result && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -74,7 +75,7 @@ export function NodeData({ node, automationId, lastOutput, onPin }: Props) {
             <StatusBadge color={result.status === "success" ? "green" : "red"}>{result.status === "success" ? "Succeeded" : "Failed"}</StatusBadge>
             <Text size="xsmall" className="text-ui-fg-subtle">used {SOURCE[run.data!.input_source]}</Text>
           </div>
-          {result.error && <Text size="xsmall" className="text-ui-fg-error" style={{ wordBreak: "break-word" }}>{result.error}</Text>}
+          {result.error && <ErrorAlert>{result.error}</ErrorAlert>}
           {hasOutput && (
             <>
               <pre style={{ margin: 0, padding: 8, maxHeight: 200, overflow: "auto", fontFamily: MONO, fontSize: 11.5, background: "var(--bg-subtle, #fafafa)", borderRadius: 6 }}>
@@ -95,7 +96,7 @@ export function NodeData({ node, automationId, lastOutput, onPin }: Props) {
         {editing ? (
           <>
             <Textarea rows={8} spellCheck={false} value={text} style={{ fontFamily: MONO, fontSize: 12 }} onChange={(e) => { setText(e.target.value); setError(null) }} />
-            {error && <Text size="xsmall" className="text-ui-fg-error">{error}</Text>}
+            {error && <ErrorAlert>{error}</ErrorAlert>}
             <div style={{ display: "flex", gap: 8 }}>
               <Button size="small" onClick={savePin}>Pin</Button>
               <Button size="small" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button>

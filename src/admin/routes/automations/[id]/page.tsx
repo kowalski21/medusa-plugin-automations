@@ -7,6 +7,7 @@ import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react
 import { sdk } from "../../../lib/sdk"
 import { AutomationCanvas, type EditHandlers, type Positions } from "../../../components/flow/canvas"
 import { NodeDetail, RunSummary } from "../../../components/flow/detail-panel"
+import { ErrorAlert } from "../../../components/flow/error-alert"
 import { NodeEditor } from "../../../components/flow/node-editor"
 import { RunLog } from "../../../components/flow/run-log"
 import { TestRunPanel } from "../../../components/flow/test-panel"
@@ -416,9 +417,9 @@ const AutomationPage = () => {
   if (automation.isError || !automation.data) {
     return (
       <Container>
-        <Text className="text-ui-fg-error">
+        <ErrorAlert>
           {(automation.error as Error | null)?.message ?? "Automation not found"}
-        </Text>
+        </ErrorAlert>
       </Container>
     )
   }
@@ -633,11 +634,13 @@ const AutomationPage = () => {
       </div>
 
       {(problems?.general.length || notice) && (
-        <div className="px-6 py-2" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          {notice && <Text size="small" className="text-ui-fg-error">{notice}</Text>}
-          {problems?.general.map((problem) => (
-            <Text key={problem} size="small" className="text-ui-fg-error">{problem}</Text>
-          ))}
+        <div className="px-6 py-2">
+          <ErrorAlert>
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              {notice}
+              {problems?.general.map((problem) => <div key={problem}>{problem}</div>)}
+            </div>
+          </ErrorAlert>
         </div>
       )}
 

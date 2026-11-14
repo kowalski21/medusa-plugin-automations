@@ -6,6 +6,7 @@ import { buildScope } from "../../lib/expression-scope"
 import { ExpressionScopeContext } from "./expression-input"
 import { AutomationPicker } from "./automation-picker"
 import { NodeData } from "./node-data"
+import { ErrorAlert } from "./error-alert"
 import { SchemaForm } from "./schema-form"
 import { SchemaOutline } from "./schema-outline"
 import { WorkflowPicker } from "./workflow-picker"
@@ -351,9 +352,11 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
       {problems?.length ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <Label size="small" weight="plus" className="text-ui-fg-error">Problems</Label>
-          {problems.map((problem) => (
-            <Text key={problem} size="xsmall" className="text-ui-fg-error">{problem}</Text>
-          ))}
+          <ErrorAlert>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {problems.map((problem) => <li key={problem}>{problem}</li>)}
+            </ul>
+          </ErrorAlert>
           {durable && onSwitchSimple && problems.some((p) => p.includes("needs execution_mode simple")) && (
             <div>
               <Button size="small" variant="secondary" isLoading={switching} onClick={onSwitchSimple}>

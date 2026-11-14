@@ -1,6 +1,7 @@
 import { Button, Heading, Label, Text, Textarea } from "@medusajs/ui"
 import { useState } from "react"
 import { useRunAutomation, type Automation, type AutomationRun } from "../../lib/api"
+import { ErrorAlert } from "./error-alert"
 
 type Props = {
   automation: Automation
@@ -59,11 +60,11 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
         </Text>
       </div>
 
-      {parseError && <Text size="small" className="text-ui-fg-error">{parseError}</Text>}
+      {parseError && <ErrorAlert>{parseError}</ErrorAlert>}
       {run.isError && (
-        <Text size="small" className="text-ui-fg-error" style={{ wordBreak: "break-word" }}>
+        <ErrorAlert>
           {(run.error as Error).message}
-        </Text>
+        </ErrorAlert>
       )}
 
       <div>
