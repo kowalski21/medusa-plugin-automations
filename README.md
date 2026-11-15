@@ -727,14 +727,15 @@ step's state.
 - A node can define `compensate` (see custom nodes). It is called, last node
   first, for completed nodes when the run fails.
 - The `wait` node (`seconds` or `until`) parks the run with status `waiting`.
-  A scheduled job, `automation-maintenance`, resumes it once due, every minute.
+  The `automation-resume-waits` job resumes it once due, checking every 10 seconds.
 
 How it differs from `simple`:
 
 - The graph must be acyclic and node ids may only contain letters, digits `_`
   and `-`. Nodes the trigger cannot reach never run.
-- A node runs once, when one of its incoming connections was followed. In
-  `simple` mode a node with two incoming connections runs once per delivery.
+- Use an explicit Merge node when connecting several sources to one node.
+  Saving ambiguous fan-in is rejected in both modes; simple-mode loop back edges
+  remain supported. Existing saved graphs retain their original runtime behavior.
 - `$('Name')` can read ancestors of the current node only.
 - The run may still be `running` or `waiting` when the API returns; poll
   `GET /admin/automations/:id/runs`.
@@ -753,12 +754,45 @@ So every server and worker process must have every live version compiled:
 - When a durable version is saved, the saving process publishes it over Redis,
   every live process compiles it and acknowledges, and only then does the
   automation switch to it. If a process does not acknowledge within 5 seconds
-  the update fails and the automation keeps its previous version.
+  the update fails and the automation keeps its previous version. The reserved
+  version stays immutable and is never reused, so version numbers may have gaps.
 - Processes are discovered through heartbeat keys in Redis (`REDIS_URL`, or the
   module option `redis_url`). Without Redis there is only one process to ask.
 - A scheduled job closes durable runs that made no progress for 60 minutes
   (`AUTOMATIONS_STUCK_MINUTES`). Old versions stay registered in memory until
   the process restarts.
+
+### Recovery and child runs
+
+Apply the plugin migrations before starting the updated application. Wait checkpoints
+and accepted resume decisions are encrypted using `AUTOMATIONS_ENCRYPTION_KEY`,
+falling back to `JWT_SECRET` or the application's configured JWT secret. Keep this
+key stable across processes and restarts. Complete checkpoint values are kept
+separately from the truncated, redacted run log.
+
+Approval and timeout decisions are accepted atomically for one waiting step. Once
+accepted, the decision is persisted even if the workflow engine is unavailable;
+the resume job retries delivery after a short lease expires. The API reports
+acceptance, rather than requiring the resumed workflow to finish. Older waits
+without checkpoints can continue only when their logged input is complete;
+otherwise cancel them and start a new run.
+
+Durable Run automation nodes reuse a child run for each parent run, node, and
+item index across retries. Run creation is persisted before dispatch; the resume
+job also retries interrupted dispatches using the same workflow transaction id.
+Child timeouts include execution of simple children and cancel the child when
+expired. Fire-and-forget calls return only after child creation is persisted.
+External side effects inside a node still need the downstream service's own
+idempotency support if a process crashes during that node.
+
+Deletion is blocked while an automation has running or waiting runs. Finish or
+cancel those runs before deleting it. Pending engine commands also need to finish
+delivery. Completed child runs remain available while their parent is in flight,
+so retention cannot remove the identities needed by a parent retry.
+Approval reminders use an indexed due time
+and an atomic claim, so unrelated waits cannot hide reminders beyond a batch.
+Reminders retain at-most-once attempt semantics: provider errors are recorded
+rather than automatically resending a possibly delivered email.
 
 ## Not built yet
 

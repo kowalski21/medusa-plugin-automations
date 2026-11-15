@@ -1,89 +1,135 @@
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { randomUUID } from "node:crypto"
+import { ContainerRegistrationKeys, Modules, TransactionStepStatus } from "@medusajs/framework/utils"
 import { StepResponse } from "@medusajs/framework/workflows-sdk"
 import { MedusaContainer } from "@medusajs/framework/types"
 import AutomationModuleService from "../modules/automation/service"
 import { getNode } from "../nodes"
 import { AUTOMATION_MODULE, NodeRun } from "../types"
+import { forLog } from "../runner/run-node"
 import { ensureVersionCompiled } from "./registry"
+import { seal, unseal } from "./execution-data"
 
-type WaitingRun = {
-  id: string
-  automation_id: string
-  version: number | null
-  node_runs: unknown
-  waiting_until?: Date | null
-  wait_step_id?: string | null
+type WaitingRun = { id: string; wait_step_id?: string | null }
+export type ResumeResult = { output?: unknown; branch?: string }
+type ResumeCommand = { token: string; stepId: string; output?: unknown; branch: string; skipped?: boolean }
+export type WaitCheckpoint = { stepId: string; input: unknown }
+
+/** Old waits without a checkpoint can only continue if their log was lossless. */
+export function checkpointInput(container: MedusaContainer, run: any, waiting: NodeRun): unknown {
+  if (run.wait_checkpoint) {
+    const checkpoint = unseal<WaitCheckpoint>(container, run.wait_checkpoint)
+    if (checkpoint.stepId !== run.wait_step_id) throw new Error("The wait checkpoint does not match the waiting step")
+    return checkpoint.input
+  }
+  const value = waiting.input
+  const text = JSON.stringify(value)
+  if (text?.includes("[credential]") || text?.includes("[truncated:") || text?.includes("[not serialisable]")) {
+    throw new Error("This older wait has no complete checkpoint. Cancel it and run the automation again")
+  }
+  return value
 }
 
-export type ResumeResult = { output?: unknown; branch?: string }
-
-/**
- * Wakes the waiting node of a durable run. Without `result` the node passes its input on
- * through `main`, which is what a wait does when its time is up. The run is claimed first (its
- * wait is cleared) so two callers cannot both resume it, and the wait is put back if the
- * workflow engine refuses. Returns false when there was nothing to resume.
- */
+/** Accept exactly one decision for the expected wait and durably queue its delivery. */
 export async function resumeWaitingRun(
   container: MedusaContainer,
   run: WaitingRun,
-  result: ResumeResult = {}
+  result: ResumeResult | ((input: unknown) => ResumeResult) = {}
 ): Promise<boolean> {
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
-  const engine = container.resolve(Modules.WORKFLOW_ENGINE)
-  const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
-
-  // a run that was canceled (or already resumed) since it was listed stays as it is
-  const current = await service.retrieveAutomationRun(run.id)
-  if (current.status !== "waiting") return false
-
-  const stepId = run.wait_step_id
-  const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
-  const waiting = items.find((item) => item.status === "waiting")
-  if (!stepId || !waiting || run.version === null) return false
-
-  const output = "output" in result ? result.output : waiting.input
-  const branch = result.branch ?? "main"
-
-  await service.updateAutomationRuns({
-    id: run.id,
-    status: "running" as const,
-    waiting_until: null,
-    wait_step_id: null,
-    node_runs: {
-      items: items.map((item) => {
-        if (item !== waiting) return item
-        const { pending, ...rest } = item
-        return { ...rest, status: "success" as const, output, branch, finished_at: new Date().toISOString() }
-      }),
-    },
+  const accepted = await service.mutateRun(run.id, (current) => {
+    if (current.status !== "waiting" || !run.wait_step_id || current.wait_step_id !== run.wait_step_id || current.resume_command || current.version === null) {
+      return { value: false }
+    }
+    const items: NodeRun[] = current.node_runs?.items ?? []
+    const waiting = items.find((item) => item.status === "waiting")
+    if (!waiting) return { value: false }
+    const input = checkpointInput(container, current, waiting)
+    const resolved = typeof result === "function" ? result(input) : result
+    const display = typeof result === "function" ? result(waiting.input) : result
+    const output = "output" in resolved ? resolved.output : input
+    const command: ResumeCommand = { token: randomUUID(), stepId: current.wait_step_id, output, branch: resolved.branch ?? "main" }
+    return {
+      value: true,
+      patch: {
+        status: "running", waiting_until: null, reminder_at: null,
+        resume_command: seal(container, command), resume_retry_at: new Date(),
+        node_runs: { items: items.map((item) => {
+          if (item !== waiting) return item
+          const { pending, ...rest } = item
+          return { ...rest, status: "success", output: forLog("output" in display ? display.output : waiting.input), branch: command.branch, finished_at: new Date().toISOString() }
+        }) },
+      },
+    }
   })
+  if (accepted) await deliverResumeCommand(container, run.id)
+  // Accepted means persisted, including when the engine is temporarily unavailable.
+  return accepted
+}
 
+/** A short lease prevents concurrent deliveries; a crashed worker's lease expires. */
+export async function deliverResumeCommand(container: MedusaContainer, runId: string): Promise<boolean> {
+  const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
+  const claimed = await service.mutateRun(runId, (run) => {
+    if (!run.resume_command || (run.resume_retry_at && new Date(run.resume_retry_at).getTime() > Date.now())) return { value: null }
+    return { value: run, patch: { resume_retry_at: new Date(Date.now() + 60_000) } }
+  })
+  if (!claimed) return false
+  const encoded = claimed.resume_command
   try {
-    const workflowId = await ensureVersionCompiled(service, run.automation_id, run.version)
-    await engine.setStepSuccess({
-      idempotencyKey: { action: "invoke", transactionId: run.id, stepId, workflowId },
-      stepResponse: new StepResponse({ skipped: false, output, branch }),
+    const command = unseal<ResumeCommand>(container, encoded)
+    const workflowId = await ensureVersionCompiled(service, claimed.automation_id, claimed.version)
+    const engine = container.resolve(Modules.WORKFLOW_ENGINE)
+    // Medusa rejects a second setStepSuccess call. Inspect persisted engine state
+    // to acknowledge a decision whose first delivery succeeded before a crash.
+    let flow: any
+    if (engine.getRunningTransaction) {
+      try {
+        const transaction: any = await engine.getRunningTransaction(workflowId, runId)
+        flow = transaction?.getFlow()
+      } catch (error) {
+        // Finished transactions leave Redis; the persisted execution is the
+        // authoritative acknowledgement after the live transaction is removed.
+        if (!engine.listWorkflowExecutions) throw error
+        const [execution] = await engine.listWorkflowExecutions(
+          { workflow_id: workflowId, transaction_id: runId },
+          { take: 1, order: { created_at: "DESC" } }
+        )
+        if (!execution) throw error
+        flow = execution.execution
+      }
+    }
+    const step = Object.values(flow?.steps ?? {}).find((entry: any) => entry.definition?.action === command.stepId) as any
+    const alreadyAccepted = step?.invoke.status === TransactionStepStatus.OK
+    if (!alreadyAccepted) await engine.setStepSuccess({
+      idempotencyKey: { action: "invoke", transactionId: runId, stepId: command.stepId, workflowId },
+      stepResponse: new StepResponse({ skipped: command.skipped ?? false, output: command.output, branch: command.branch }),
+      options: { throwOnError: false },
     })
+    await service.mutateRun(runId, (run) => ({
+      value: true,
+      ...(run.resume_command === encoded ? { patch: {
+        resume_command: null, resume_retry_at: null,
+        ...(run.wait_step_id === command.stepId ? { wait_step_id: null, wait_checkpoint: null } : {}),
+      } } : {}),
+    }))
     return true
   } catch (error) {
-    logger.error(`Automation run ${run.id} could not be resumed: ${(error as Error).message}`)
-    await service.updateAutomationRuns({
-      id: run.id,
-      status: "waiting",
-      waiting_until: run.waiting_until,
-      wait_step_id: stepId,
-      node_runs: { items },
-    })
+    container.resolve(ContainerRegistrationKeys.LOGGER).error(`Automation run ${runId} resume delivery will be retried: ${(error as Error).message}`)
+    // Keep the command and its decision. Never restore an old waiting state.
     return false
   }
 }
 
-/** What a node gives when its wait runs out: its own `timeoutResult`, else its input on `main`. */
-export function timeoutResultFor(waiting: NodeRun): ResumeResult {
+export async function deliverPendingResumes(container: MedusaContainer): Promise<number> {
+  const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
+  const runs = await service.listAutomationRuns({ resume_retry_at: { $lte: new Date() } }, { take: 100, order: { resume_retry_at: "ASC" } })
+  let delivered = 0
+  for (const run of runs) if (await deliverResumeCommand(container, run.id)) delivered++
+  return delivered
+}
+
+export function timeoutResultFor(waiting: NodeRun, input: unknown = waiting.input): ResumeResult {
   const definition = getNode(waiting.node_type)
-  if (definition?.timeoutResult) {
-    const { output, branch } = definition.timeoutResult(waiting.input)
-    return { output, branch }
-  }
+  if (definition?.timeoutResult) return definition.timeoutResult(input)
   return {}
 }

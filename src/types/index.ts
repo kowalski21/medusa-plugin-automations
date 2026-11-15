@@ -113,6 +113,8 @@ export type NodeRun = {
 }
 
 export type RunAutomationInput = {
+  /** A persisted run reserved before dispatch; internal callers only. */
+  run_id?: string
   automation_id: string
   trigger: AutomationTrigger
   /** Retry this failed run from the node that failed, reusing what it already did. */

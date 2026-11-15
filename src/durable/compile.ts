@@ -8,6 +8,7 @@ import {
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaWorkflow } from "@medusajs/framework/workflows-sdk"
 import { WorkflowManager } from "@medusajs/framework/orchestration"
+import { seal } from "./execution-data"
 import { CredentialSession } from "../credentials"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
@@ -143,20 +144,13 @@ async function recordNodeRun(
   entry: NodeRun,
   patch: Record<string, unknown> = {}
 ) {
-  const run = await service.retrieveAutomationRun(runId)
-  const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
-  const index = items.findIndex((item) => item.node_id === entry.node_id)
-
-  if (index === -1) {
-    items.push(entry)
-  } else {
-    items[index] = entry
-  }
-
-  await service.updateAutomationRuns({
-    id: runId,
-    node_runs: { items },
-    ...patch,
+  return service.mutateRun(runId, (run) => {
+    if (["canceled", "failed", "success"].includes(run.status)) return { value: false }
+    const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
+    const index = items.findIndex((item) => item.node_id === entry.node_id)
+    if (index === -1) items.push(entry)
+    else items[index] = entry
+    return { value: true, patch: { node_runs: { items }, ...patch } }
   })
 }
 
@@ -166,21 +160,14 @@ async function failRun(
   message: string | null,
   container: MedusaContainer
 ) {
-  const run = await service.retrieveAutomationRun(runId)
-  if (run.status === "success" || run.status === "failed" || run.status === "canceled") {
-    return
-  }
-
-  await service.updateAutomationRuns({
-    id: runId,
-    status: "failed",
-    error: message ?? run.error ?? "The run failed and was rolled back",
-    waiting_until: null,
-    wait_step_id: null,
-    finished_at: new Date(),
+  const changed = await service.mutateRun(runId, (run) => {
+    if (["success", "failed", "canceled"].includes(run.status)) return { value: false }
+    return { value: true, patch: {
+      status: "failed", error: message ?? run.error ?? "The run failed and was rolled back",
+      waiting_until: null, wait_step_id: null, wait_checkpoint: null, reminder_at: null, finished_at: new Date(),
+    } }
   })
-
-  await notifyRunFailed(container, runId)
+  if (changed) await notifyRunFailed(container, runId)
 }
 
 function buildNodeStep(
@@ -294,12 +281,15 @@ function buildNodeStep(
 
         if (definition.suspend) {
           const { resume_at, pending } = await definition.suspend(args)
-          await recordNodeRun(
+          const parked = await recordNodeRun(
             service,
             run.run_id,
             session.redact({ ...base, status: "waiting", finished_at: startedAt, ...(pending ? { pending } : {}) }),
-            { status: "waiting", waiting_until: resume_at, wait_step_id: stepName }
+            { status: "waiting", waiting_until: resume_at, wait_step_id: stepName,
+              wait_checkpoint: seal(container, { stepId: stepName, input }),
+              reminder_at: pending?.remind_at ? new Date(pending.remind_at) : null }
           )
+          if (!parked) return new StepResponse<DurableStepOutput, CompensationData>({ skipped: true })
           // Returning nothing parks the step until the wait is over.
           return
         }
@@ -404,7 +394,7 @@ export function compileDurableWorkflow(
     return name
   }
 
-  const problems = validateGraph(graph, { mode: "durable" })
+  const problems = validateGraph(graph, { mode: "durable", checkFanIn: false })
   if (problems.length) {
     throw new MedusaError(
       MedusaError.Types.INVALID_DATA,
@@ -423,20 +413,14 @@ export function compileDurableWorkflow(
     async (data: { run: DurableRunInput }, { container }) => {
       const service: AutomationModuleService =
         container.resolve(AUTOMATION_MODULE)
-      const run = await service.retrieveAutomationRun(data.run.run_id)
-
-      if (run.status !== "failed" && run.status !== "canceled") {
-        await service.updateAutomationRuns({
-          id: run.id,
-          status: "success",
-          error: null,
-          waiting_until: null,
-          wait_step_id: null,
-          finished_at: new Date(),
-        })
-      }
-
-      return new StepResponse({ run_id: run.id })
+      await service.mutateRun(data.run.run_id, (run) => ({
+        value: undefined,
+        ...(!["failed", "canceled"].includes(run.status) ? { patch: {
+          status: "success", error: null, waiting_until: null, reminder_at: null,
+          wait_step_id: null, wait_checkpoint: null, finished_at: new Date(),
+        } } : {}),
+      }))
+      return new StepResponse({ run_id: data.run.run_id })
     }
   )
 

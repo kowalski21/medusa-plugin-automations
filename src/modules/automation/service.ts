@@ -1,4 +1,5 @@
-import { MedusaService } from "@medusajs/framework/utils"
+import { Context } from "@medusajs/framework/types"
+import { InjectTransactionManager, MedusaContext, MedusaError, MedusaService } from "@medusajs/framework/utils"
 import Automation from "./models/automation"
 import AutomationCredential from "./models/automation-credential"
 import AutomationRun from "./models/automation-run"
@@ -18,7 +19,87 @@ class AutomationModuleService extends MedusaService({
   AutomationVersion,
   AutomationWorkflowOverride,
 }) {
+  /** All state transitions use a database row lock, shared across every worker. */
+  @InjectTransactionManager()
+  async mutateRun<T>(
+    id: string,
+    mutate: (run: any) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
+    @MedusaContext() context: Context<any> = {}
+  ): Promise<T> {
+    const [run] = await context.transactionManager.execute(
+      'select * from automation_run where id = ? and deleted_at is null for update', [id]
+    )
+    if (!run) throw new MedusaError(MedusaError.Types.NOT_FOUND, `Run ${id} not found`)
+    const { patch, value } = await mutate(run)
+    if (patch) await this.updateAutomationRuns({ id, ...patch }, context)
+    return value
+  }
+
+  @InjectTransactionManager()
+  async withAutomationLock<T>(
+    id: string,
+    work: (automation: any, context: Context) => Promise<T>,
+    @MedusaContext() context: Context<any> = {}
+  ): Promise<T> {
+    const [automation] = await context.transactionManager.execute(
+      'select * from automation where id = ? and deleted_at is null for update', [id]
+    )
+    if (!automation) throw new MedusaError(MedusaError.Types.NOT_FOUND, `Automation ${id} not found`)
+    return work(automation, context)
+  }
+
+  async reserveVersion(id: string, graph: Record<string, unknown>): Promise<number> {
+    return this.withAutomationLock(id, async (automation, context) => {
+      const [last] = await this.listAutomationVersions({ automation_id: id }, { order: { version: "DESC" }, take: 1, withDeleted: true }, context)
+      const version = Math.max(automation.version, last?.version ?? 0) + 1
+      await this.createAutomationVersions({ automation_id: id, version, graph }, context)
+      return version
+    })
+  }
+
+  async updateAutomationIfUnchanged(id: string, expectedUpdatedAt: Date, patch: Record<string, any>, expectedVersion: number) {
+    return this.withAutomationLock(id, async (automation, context) => {
+      if (automation.version !== expectedVersion || new Date(automation.updated_at).getTime() !== new Date(expectedUpdatedAt).getTime()) {
+        throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "The automation changed while saving. Reload it and try again")
+      }
+      return this.updateAutomations({ id, ...patch }, context)
+    })
+  }
+
+  async deleteIdleAutomation(id: string): Promise<void> {
+    await this.withAutomationLock(id, async (_, context) => {
+      const active = await this.listAutomationRuns(
+        { automation_id: id, status: ["running", "waiting"] }, { take: 1 }, context
+      )
+      const pending = await this.listAutomationRuns(
+        { automation_id: id, $or: [{ resume_retry_at: { $ne: null } }, { start_pending: true }] }, { take: 1 }, context
+      )
+      if (active.length || pending.length) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "Cancel or finish this automation's active runs before deleting it")
+      await this.softDeleteAutomations([id], {}, context)
+    })
+  }
+
+  async prepareRun(id: string, trigger: any, startKey?: string, resumeFromRunId?: string) {
+    return this.withAutomationLock(id, async (automation, context) => {
+      if (startKey) {
+        const [existing] = await this.listAutomationRuns({ start_key: startKey }, { take: 1 }, context)
+        if (existing) return existing
+      }
+      return this.createAutomationRuns({
+        automation_id: id, status: "running", execution_mode: automation.execution_mode,
+        version: automation.version, trigger, node_runs: { items: [] },
+        start_key: startKey ?? null, start_pending: true, start_retry_at: new Date(),
+        resume_from_run_id: resumeFromRunId ?? null,
+      }, context)
+    })
+  }
+
+  // Loaders run before Medusa constructs the public module service. Configure a
+  // callback rather than mutating the hooks of the loader's internal service instance.
+  static startRuntime?: (service: AutomationModuleService) => Promise<void>
+
   __hooks = {
+    onApplicationStart: async () => { await AutomationModuleService.startRuntime?.(this) },
     onApplicationShutdown: async () => {
       stopOverrideRefresh()
       await stopSync()

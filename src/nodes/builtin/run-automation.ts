@@ -55,7 +55,7 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
     if (for_each === true && wait === false) problems.push("parameters.wait: for each needs to wait for the results")
     return problems
   },
-  execute: async ({ parameters, input, trigger, automation, run_id, container, signal }) => {
+  execute: async ({ parameters, input, trigger, automation, run_id, container, signal, durable }) => {
     const childId = parameters.automation_id
     if (!childId || typeof childId !== "string") {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "run_automation: automation_id is required")
@@ -91,27 +91,31 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
     }
     // loaded here because the durable runner itself loads the node registry
     const { startAutomationRun, cancelRun } = require("../../durable") as typeof import("../../durable")
-    const start = (data: unknown) =>
-      startAutomationRun({ container, automationId: childId, trigger: { ...baseTrigger, data } })
+    const start = (data: unknown, index = 0) =>
+      startAutomationRun({
+        container, automationId: childId, trigger: { ...baseTrigger, data }, startOnly: true,
+        startKey: durable ? `${durable.run_id}:${durable.node_id}:${index}` : undefined,
+      })
 
     if (parameters.wait === false && !parameters.for_each) {
       // errors of the other run are on that run; this node only starts it
-      void start(baseTrigger.data).catch(() => undefined)
-      return { output: { started: true, automation_id: childId }, logs: [`started "${child.name}" without waiting`] }
+      const started = await start(baseTrigger.data)
+      return { output: { started: true, automation_id: childId, run_id: started.run_id }, logs: [`started "${child.name}" without waiting`] }
     }
 
     const seconds = Number(parameters.timeout_seconds) || DEFAULT_TIMEOUT_SECONDS
 
     /** Starts one run and waits for it; returns its result or throws why it did not succeed. */
-    const runAndWait = async (data: unknown) => {
+    const runAndWait = async (data: unknown, index = 0) => {
       if (signal?.aborted) throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, "run_automation: canceled")
-      const started = await start(data)
       const deadline = Date.now() + seconds * 1000
+      const started = await start(data, index)
 
       let run = await service.retrieveAutomationRun(started.run_id)
       // a durable automation may still be running, retrying or waiting after it was started
       while (run.status === "running" || run.status === "waiting") {
         if (Date.now() > deadline) {
+          await cancelRun(container, started.run_id)
           throw new MedusaError(
             MedusaError.Types.UNEXPECTED_STATE,
             `run_automation: "${child.name}" (run ${run.id}) was still ${run.status} after ${seconds} s`
@@ -153,7 +157,7 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
           while (next < items.length && failure === undefined) {
             const index = next++
             try {
-              results[index] = (await runAndWait(items[index])).result
+              results[index] = (await runAndWait(items[index], index)).result
             } catch (error) {
               failure ??= error
             }

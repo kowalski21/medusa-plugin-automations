@@ -88,8 +88,8 @@ const branching = {
     {
       id: "join",
       name: "Join",
-      type: "set",
-      parameters: { values: { seen: "={{ $('Trigger').json.id }}" } },
+      type: "merge",
+      parameters: { mode: "merge_objects" },
     },
   ],
   connections: [
@@ -202,7 +202,7 @@ medusaIntegrationTestRunner({
         const finished = await waitForStatus(automation.id, started.id, "success")
         const ran = finished.node_runs.items.map((n: any) => n.node_id)
         expect(ran).toEqual(["t", "check", "big", "join"])
-        expect(finished.node_runs.items[3].output).toEqual({ seen: "o1" })
+        expect(finished.node_runs.items[3].output).toEqual({ label: "Large o1" })
 
         // each node was a step of a real workflow execution
         const engine: any = getContainer().resolve(Modules.WORKFLOW_ENGINE)

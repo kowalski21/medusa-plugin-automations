@@ -1,57 +1,34 @@
-import { Modules } from "@medusajs/framework/utils"
-import { StepResponse } from "@medusajs/framework/workflows-sdk"
+import { randomUUID } from "node:crypto"
 import { MedusaContainer } from "@medusajs/framework/types"
 import AutomationModuleService from "../modules/automation/service"
 import { AUTOMATION_MODULE, NodeRun } from "../types"
-import { ensureVersionCompiled } from "./registry"
+import { seal } from "./execution-data"
+import { deliverResumeCommand } from "./resume"
 
 export type CancelResult = { canceled: boolean; status: string }
 
-/**
- * Stops a run that is running or waiting. Nothing is rolled back: what the nodes already did
- * stays done, and the run keeps its log up to here.
- *
- * - A simple run is marked canceled; its executor sees that within a second, aborts the node
- *   that is running (an HTTP request is cut off) and starts no other.
- * - A durable run is marked canceled; steps that have not started skip themselves. If it is
- *   parked on a wait or an approval, that step is completed so the workflow can finish.
- * - A run that already finished is left alone.
- */
+/** Cancel atomically; completing a parked engine step is a recoverable command. */
 export async function cancelRun(container: MedusaContainer, runId: string): Promise<CancelResult> {
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
-  const run = await service.retrieveAutomationRun(runId)
-  if (run.status !== "running" && run.status !== "waiting") {
-    return { canceled: false, status: run.status }
-  }
-
-  const now = new Date().toISOString()
-  const items = ((run.node_runs as { items?: NodeRun[] } | null)?.items ?? []).map((item) => {
-    if (item.status !== "waiting") return item
-    const { pending, ...rest } = item
-    return { ...rest, status: "canceled" as const, error: "Canceled while waiting", finished_at: now }
-  })
-  const stepId = run.wait_step_id
-
-  await service.updateAutomationRuns({
-    id: run.id,
-    status: "canceled",
-    error: "Canceled",
-    waiting_until: null,
-    wait_step_id: null,
-    finished_at: new Date(),
-    node_runs: { items },
-  })
-
-  if (run.execution_mode === "durable" && stepId && run.version !== null) {
-    try {
-      const workflowId = await ensureVersionCompiled(service, run.automation_id, run.version)
-      await container.resolve(Modules.WORKFLOW_ENGINE).setStepSuccess({
-        idempotencyKey: { action: "invoke", transactionId: run.id, stepId, workflowId },
-        stepResponse: new StepResponse({ skipped: true }),
-      })
-    } catch {
-      // the workflow may already be gone; the run is closed either way
+  const result = await service.mutateRun<CancelResult>(runId, (run) => {
+    if (run.status !== "running" && run.status !== "waiting") return { value: { canceled: false, status: run.status } }
+    const now = new Date().toISOString()
+    const items = ((run.node_runs as { items?: NodeRun[] } | null)?.items ?? []).map((item) => {
+      if (item.status !== "waiting") return item
+      const { pending, ...rest } = item
+      return { ...rest, status: "canceled", error: "Canceled while waiting", finished_at: now }
+    })
+    const command = !run.resume_command && run.execution_mode === "durable" && run.wait_step_id && run.version !== null
+      ? { resume_command: seal(container, { token: randomUUID(), stepId: run.wait_step_id, skipped: true, branch: "main" }), resume_retry_at: new Date() }
+      : {}
+    return {
+      value: { canceled: true, status: "canceled" },
+      patch: {
+        status: "canceled", error: "Canceled", waiting_until: null, reminder_at: null,
+        start_pending: false, start_retry_at: null, finished_at: new Date(), node_runs: { items }, ...command,
+      },
     }
-  }
-  return { canceled: true, status: "canceled" }
+  })
+  if (result.canceled) await deliverResumeCommand(container, runId)
+  return result
 }

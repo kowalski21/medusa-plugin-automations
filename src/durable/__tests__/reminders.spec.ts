@@ -12,6 +12,7 @@ const waitingRun = (id: string, p: any, status = "waiting") => ({
   id,
   automation_id: "auto_1",
   status,
+  reminder_at: p.remind_at ? new Date(p.remind_at) : null,
   waiting_until: new Date("2026-11-14T12:00:00Z"),
   node_runs: { items: [{ node_id: "a", node_name: "Approve", node_type: "approval", status: "waiting", input: {}, pending: p, started_at: "", finished_at: "" }] },
 })
@@ -22,7 +23,14 @@ function setup(runs: any[], opts: { notifyFails?: boolean; noModule?: boolean } 
   const sent: any[] = []
   const errors: string[] = []
   const service = {
-    listAutomationRuns: async () => [...store.values()].filter((r) => r.status === "waiting"),
+    listAutomationRuns: async (filter: any, config: any) => [...store.values()]
+      .filter((r) => r.status === "waiting" && r.reminder_at && r.reminder_at <= filter.reminder_at.$lte)
+      .sort((a, b) => a.reminder_at - b.reminder_at).slice(0, config.take),
+    mutateRun: async (id: string, fn: any) => {
+      const { patch, value } = await fn(structuredClone(store.get(id)))
+      if (patch) Object.assign(store.get(id), patch)
+      return value
+    },
     retrieveAutomationRun: async (id: string) => structuredClone(store.get(id)),
     updateAutomationRuns: async (patch: any) => { Object.assign(store.get(patch.id), patch) },
     retrieveAutomation: async () => ({ id: "auto_1", name: "Refunds" }),
@@ -84,4 +92,14 @@ describe("approval reminders", () => {
       expect(t.errors.length).toBeGreaterThan(0)
     }
   })
+})
+
+it("finds due reminders beyond 500 unrelated waits and advances through a backlog", async () => {
+  const unrelated = Array.from({ length: 550 }, (_, i) => waitingRun(`wait-${i}`, { kind: "approval", title: "No reminder" }))
+  const due = Array.from({ length: 510 }, (_, i) => waitingRun(`due-${i}`, pending()))
+  const t = setup([...unrelated, ...due])
+  expect(await sendDueReminders(t.container, NOW)).toBe(500)
+  expect(await sendDueReminders(t.container, NOW)).toBe(10)
+  expect(await sendDueReminders(t.container, NOW)).toBe(0)
+  expect(t.events).toHaveLength(510)
 })

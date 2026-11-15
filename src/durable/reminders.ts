@@ -19,7 +19,10 @@ export async function sendDueReminders(container: MedusaContainer, now = new Dat
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
 
-  const waiting = await service.listAutomationRuns({ status: "waiting" }, { take: BATCH_SIZE })
+  const waiting = await service.listAutomationRuns(
+    { status: "waiting", reminder_at: { $lte: now } },
+    { take: BATCH_SIZE, order: { reminder_at: "ASC" } }
+  )
   let sent = 0
 
   for (const listed of waiting) {
@@ -31,16 +34,17 @@ export async function sendDueReminders(container: MedusaContainer, now = new Dat
       new Date(item.pending.remind_at).getTime() <= now.getTime()
     if (!((listed.node_runs as { items?: NodeRun[] } | null)?.items ?? []).some(due)) continue
 
-    // read again: it may have been decided or reminded since the list was made
-    const run = await service.retrieveAutomationRun(listed.id)
-    const items = [...(((run.node_runs as { items?: NodeRun[] } | null)?.items ?? []) as NodeRun[])]
-    const index = items.findIndex(due)
-    if (run.status !== "waiting" || index < 0) continue
-
-    const approval = items[index]
+    const claimed = await service.mutateRun(listed.id, (run) => {
+      const items: NodeRun[] = [...(run.node_runs?.items ?? [])]
+      const index = items.findIndex(due)
+      if (run.status !== "waiting" || index < 0 || !run.reminder_at || new Date(run.reminder_at) > now) return { value: null }
+      const approval = items[index]
+      items[index] = { ...approval, pending: { ...approval.pending!, reminded_at: now.toISOString() } }
+      return { value: { run, approval }, patch: { node_runs: { items }, reminder_at: null } }
+    })
+    if (!claimed) continue
+    const { run, approval } = claimed
     const pending = approval.pending!
-    items[index] = { ...approval, pending: { ...pending, reminded_at: now.toISOString() } }
-    await service.updateAutomationRuns({ id: run.id, node_runs: { items } })
     sent++
 
     const automation = await service.retrieveAutomation(run.automation_id).catch(() => null)
@@ -80,13 +84,13 @@ export async function sendDueReminders(container: MedusaContainer, now = new Dat
       } catch (error) {
         const message = (error as Error).message
         logger.error(`Automation run ${run.id}: ${message}`)
-        const current = (await service.retrieveAutomationRun(run.id).catch(() => null))?.node_runs as { items?: NodeRun[] } | undefined
-        const fresh = [...(current?.items ?? [])]
-        const at = fresh.findIndex((item) => item.node_id === approval.node_id && item.status === "waiting")
-        if (at >= 0) {
+        await service.mutateRun(run.id, (current) => {
+          const fresh: NodeRun[] = [...(current.node_runs?.items ?? [])]
+          const at = fresh.findIndex((item) => item.node_id === approval.node_id && item.status === "waiting")
+          if (at < 0) return { value: undefined }
           fresh[at] = { ...fresh[at], pending: { ...fresh[at].pending!, reminder_error: message } }
-          await service.updateAutomationRuns({ id: run.id, node_runs: { items: fresh } })
-        }
+          return { value: undefined, patch: { node_runs: { items: fresh } } }
+        })
       }
     }
   }

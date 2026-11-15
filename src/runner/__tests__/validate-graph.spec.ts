@@ -79,3 +79,15 @@ describe("validateGraph: wait node", () => {
     expect(validateGraph(graphWith({ type: "wait", parameters: {} }), { mode: "durable", checkParameters: false })).toEqual([])
   })
 })
+
+describe("fan-in semantics", () => {
+  const graph: AutomationGraph = {
+    nodes: [{ id: "t", name: "Trigger", type: "trigger" }, { id: "a", name: "A", type: "set" }, { id: "b", name: "B", type: "set" }, { id: "c", name: "C", type: "set" }],
+    connections: [{ source: "t", target: "a" }, { source: "t", target: "b" }, { source: "a", target: "c" }, { source: "b", target: "c" }],
+  }
+  it.each(["simple", "durable"] as const)("requires an explicit merge in %s mode", (mode) => {
+    expect(validateGraph(graph, { mode }).join()).toContain("multiple incoming sources")
+    const joined = { ...graph, nodes: graph.nodes.map((node) => node.id === "c" ? { ...node, type: "merge" } : node) }
+    expect(validateGraph(joined, { mode })).toEqual([])
+  })
+})

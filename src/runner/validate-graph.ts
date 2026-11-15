@@ -61,7 +61,8 @@ export function validateGraph(
   {
     mode = "simple",
     checkParameters = true,
-  }: { mode?: AutomationExecutionMode; checkParameters?: boolean } = {}
+    checkFanIn = checkParameters,
+  }: { mode?: AutomationExecutionMode; checkParameters?: boolean; checkFanIn?: boolean } = {}
 ): string[] {
   const errors: string[] = []
   const ids = new Set<string>()
@@ -163,6 +164,23 @@ export function validateGraph(
     }
   }
 
+  // An ordinary node must have one source in either execution mode. Explicit joins
+  // make fan-in independent of the executor's delivery semantics.
+  if (checkFanIn) {
+    const wires = new Set<string>()
+    for (const connection of graph.connections) {
+      const key = JSON.stringify([connection.source, connection.target, connection.output ?? "main"])
+      if (wires.has(key)) errors.push(`Duplicate connection from "${connection.source}" to "${connection.target}"`)
+      wires.add(key)
+    }
+    for (const node of graph.nodes) {
+      const sources = new Set(graph.connections.filter((c) => c.target === node.id).map((c) => c.source))
+      if (sources.size > 1 && !getNode(node.type)?.joins && !(mode === "simple" && getNode(node.type)?.simpleOnly)) {
+        errors.push(`Node "${node.name}" has multiple incoming sources; connect them through a Merge node first`)
+      }
+    }
+  }
+
   // A wire must leave by an output the node has. Not checked while running: a
   // wire left over from an edit is then just never followed.
   if (checkParameters) {
@@ -183,7 +201,7 @@ export function validateGraph(
     }
   }
 
-  if (mode === "durable" && !errors.length && hasCycle(graph)) {
+  if (mode === "durable" && hasCycle(graph)) {
     errors.push("A durable automation cannot contain a cycle")
   }
 

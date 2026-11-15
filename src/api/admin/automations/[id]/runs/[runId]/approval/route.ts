@@ -30,7 +30,7 @@ export const POST = async (
   }
 
   const { decision, comment } = req.validatedBody
-  const result = approvalResult(waiting.input, decision, {
+  const result = (input: unknown) => approvalResult(input, decision, {
     comment: comment?.trim() || null,
     decided_by: (req as any).auth_context?.actor_id ?? null,
   })

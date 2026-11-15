@@ -83,36 +83,18 @@ export const POST = async (
   let version = existing.version
 
   if (graphChanged || modeChanged) {
-    version = existing.version + 1
-
-    await service.createAutomationVersions({
-      automation_id: existing.id,
-      version,
-      graph: nextGraph as unknown as Record<string, unknown>,
-    })
-
-    if (nextMode === "durable") {
-      try {
-        await activateDurableVersion(service, existing.id, version)
-      } catch (error) {
-        await service.deleteAutomationVersions({
-          automation_id: existing.id,
-          version,
-        })
-        throw error
-      }
-    }
+    version = await service.reserveVersion(existing.id, nextGraph as unknown as Record<string, unknown>)
+    if (nextMode === "durable") await activateDurableVersion(service, existing.id, version)
   }
 
-  const automation = await service.updateAutomations({
-    id: existing.id,
+  const automation = await service.updateAutomationIfUnchanged(existing.id, existing.updated_at, {
     ...changes,
     ...(triggersChanged
       ? { ...columnsFor(scheduled.triggers), triggers: scheduled.triggers as unknown as Record<string, unknown> }
       : {}),
     next_run_at: scheduled.next_run_at,
     version,
-  })
+  }, existing.version)
 
   service.clearEventTriggerCache()
 
@@ -125,7 +107,7 @@ export const DELETE = async (
 ) => {
   const service: AutomationModuleService = req.scope.resolve(AUTOMATION_MODULE)
 
-  await service.softDeleteAutomations([req.params.id])
+  await service.deleteIdleAutomation(req.params.id)
   service.clearEventTriggerCache()
 
   res.json({ id: req.params.id, object: "automation", deleted: true })

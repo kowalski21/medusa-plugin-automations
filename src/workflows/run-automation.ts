@@ -34,7 +34,16 @@ export const runAutomationStep = createStep(
 
     // A retry runs the graph the failed run used, so its recorded results still fit
     let graph = automation.graph as unknown as AutomationGraph
-    let version: number | null = automation.version
+    const reserved = input.run_id ? await service.retrieveAutomationRun(input.run_id) : undefined
+    if (reserved && (reserved.automation_id !== automation.id || reserved.execution_mode !== "simple")) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "The reserved run does not match this automation")
+    }
+    let version: number | null = reserved?.version ?? automation.version
+    if (reserved?.version != null) {
+      const [snapshot] = await service.listAutomationVersions({ automation_id: automation.id, version: reserved.version })
+      if (!snapshot) throw new MedusaError(MedusaError.Types.NOT_FOUND, "The reserved graph version is missing")
+      graph = snapshot.graph as unknown as AutomationGraph
+    }
     let trigger = input.trigger
     let resume: NodeRun[] | undefined
     if (input.resume_from_run_id) {
@@ -57,14 +66,12 @@ export const runAutomationStep = createStep(
       }
     }
 
-    const run = await service.createAutomationRuns({
-      automation_id: automation.id,
-      status: "running",
-      version,
-      trigger: trigger as unknown as Record<string, unknown>,
-      node_runs: { items: [] },
-      transaction_id: context.transactionId ?? null,
-    })
+    const run = reserved ?? await service.prepareRun(automation.id, trigger, undefined, input.resume_from_run_id)
+    if (["canceled", "failed", "success"].includes(run.status)) {
+      return new StepResponse({ run_id: run.id, status: run.status as RunAutomationOutput["status"], error: run.error ?? undefined })
+    }
+    await service.updateAutomationRuns({ id: run.id, version, trigger: trigger as any, transaction_id: context.transactionId ?? run.id,
+      ...(!reserved ? { start_pending: false, start_retry_at: null } : {}) })
 
     const result = await executeGraph({
       graph,
@@ -81,17 +88,13 @@ export const runAutomationStep = createStep(
       isCanceled: async () => (await service.retrieveAutomationRun(run.id)).status === "canceled",
     })
 
-    // a stop that came in while the last node ran still counts
-    const canceled =
-      result.status === "canceled" || (await service.retrieveAutomationRun(run.id)).status === "canceled"
-    const status = canceled ? "canceled" : result.status
-
-    await service.updateAutomationRuns({
-      id: run.id,
-      status,
-      node_runs: { items: result.node_runs },
-      error: canceled ? "Canceled" : result.error ?? null,
-      finished_at: new Date(),
+    // Serialize finalization against cancellation.
+    const status = await service.mutateRun(run.id, (current) => {
+      const status = current.status === "canceled" ? "canceled" : result.status
+      return { value: status as RunAutomationOutput["status"], patch: {
+        status, node_runs: { items: result.node_runs },
+        error: status === "canceled" ? "Canceled" : result.error ?? null, finished_at: new Date(),
+      } }
     })
 
     if (status === "failed") {

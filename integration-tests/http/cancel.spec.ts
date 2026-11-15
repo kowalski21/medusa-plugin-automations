@@ -62,7 +62,7 @@ medusaIntegrationTestRunner({
       it("stops a simple run that is in the middle of a node, and runs nothing after it", async () => {
         const a = await create({ execution_mode: "simple", graph: holdGraph })
         const started = api.post(`/admin/automations/${a.id}/run`, { data: {} }, adminHeaders)
-        const running = await waitFor(async () => (await runsOf(a.id)).find((r) => r.status === "running"))
+        const running = await waitFor(async () => reached.includes("hold") ? (await runsOf(a.id)).find((r) => r.status === "running") : undefined)
 
         const res = await cancel(a.id, running.id)
         expect(res.status).toBe(200)

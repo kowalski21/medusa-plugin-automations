@@ -19,17 +19,7 @@ export default async function durableLoader({
     "automationModuleService"
   )
 
-  const hooks = (service as any).__hooks ?? ((service as any).__hooks = {})
-  const previousOnApplicationStart = hooks.onApplicationStart
-  hooks.onApplicationStart = async () => {
-    await previousOnApplicationStart?.()
-    try {
-      await compileActiveVersions(service, logger)
-    } catch (error) {
-      logger.warn(
-        `Durable automations were not compiled: ${(error as Error).message}`
-      )
-    }
+  AutomationModuleService.startRuntime = async (service) => {
 
     const redisUrl = options?.redis_url ?? process.env.REDIS_URL
     if (redisUrl) {
@@ -41,6 +31,16 @@ export default async function durableLoader({
         },
       })
     }
+    // Subscribe before the boot scan, so an activation concurrent with startup
+    // is either in that scan or explicitly compiled through the subscription.
+    try {
+      await compileActiveVersions(service, logger)
+    } catch (error) {
+      logger.warn(
+        `Durable automations were not compiled: ${(error as Error).message}`
+      )
+    }
+
   }
 
   await startOverrideRefresh(service, logger)

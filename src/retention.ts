@@ -35,14 +35,24 @@ export async function deleteOldRuns(
   const cutoff = new Date(now.getTime() - days * 86_400_000)
 
   let deleted = 0
+  let protectedRows = 0
   while (deleted < MAX_PER_PASS) {
     const old = await service.listAutomationRuns(
-      { status: ["success", "failed", "canceled"], created_at: { $lt: cutoff } },
-      { select: ["id"], take: batch, order: { created_at: "ASC" } }
+      { status: ["success", "failed", "canceled"], created_at: { $lt: cutoff }, resume_retry_at: null, start_pending: false },
+      { select: ["id", "start_key"], take: batch, skip: protectedRows, order: { created_at: "ASC", id: "ASC" } }
     )
     if (!old.length) break
-    await service.deleteAutomationRuns(old.map((run) => run.id))
-    deleted += old.length
+    // A parent's retries still need the child's idempotency record, even after
+    // the child's normal retention period. Keep it until the parent finishes.
+    const parentIds = [...new Set(old.flatMap((run) => run.start_key ? [run.start_key.split(":")[0]] : []))]
+    const parents = parentIds.length
+      ? await service.listAutomationRuns({ id: parentIds, status: ["running", "waiting"] }, { select: ["id"], take: null })
+      : []
+    const active = new Set(parents.map((run) => run.id))
+    const removable = old.filter((run) => !run.start_key || !active.has(run.start_key.split(":")[0]))
+    protectedRows += old.length - removable.length
+    if (removable.length) await service.deleteAutomationRuns(removable.map((run) => run.id))
+    deleted += removable.length
     if (old.length < batch) break
   }
   return deleted

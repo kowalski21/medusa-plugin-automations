@@ -73,6 +73,27 @@ medusaIntegrationTestRunner({
         expect(await service().listAutomationRuns({ automation_id: automation.id })).toHaveLength(0)
       })
 
+      it("keeps pending commands and child identities until the parent finishes", async () => {
+        const automation = (await api.post("/admin/automations", { name: "Protected" }, adminHeaders)).data.automation
+        const parent = await makeRun(automation.id, "waiting")
+        const child = await service().createAutomationRuns({
+          automation_id: automation.id, status: "success", trigger: { type: "manual", data: {} },
+          node_runs: { items: [] }, start_key: `${parent.id}:child:0`,
+        })
+        const pending = await service().createAutomationRuns({
+          automation_id: automation.id, status: "success", trigger: { type: "manual", data: {} },
+          node_runs: { items: [] }, resume_command: "pending", resume_retry_at: new Date(),
+        })
+        const unrelated = await makeRun(automation.id, "success")
+        for (const run of [child, pending, unrelated]) await backdate(run.id, 45)
+        // Tiny batches exercise pagination past protected child rows.
+        expect(await deleteOldRuns(getContainer(), 30, new Date(), 1)).toBe(1)
+        expect((await service().retrieveAutomationRun(child.id)).id).toBe(child.id)
+        expect((await service().retrieveAutomationRun(pending.id)).id).toBe(pending.id)
+        await service().updateAutomationRuns({ id: parent.id, status: "success" })
+        expect(await deleteOldRuns(getContainer(), 30, new Date(), 1)).toBe(1)
+      })
+
       it("reports the retention period with the run list", async () => {
         const body = (await api.get("/admin/automation-runs", adminHeaders)).data
         expect(body.retention_days).toBe(30)
