@@ -70,8 +70,8 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
-  if (["if", "switch", "stop", "loop", "loop_end", "merge"].includes(type)) return "logic"
-  if (["set", "json", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out"].includes(type)) return "data"
+  if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
+  if (["set", "json", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"

@@ -1,4 +1,8 @@
-import { aggregateNode, filterNode, limitNode, sortNode, splitOutNode } from "./builtin/data"
+import { aggregateNode, compareDatasetsNode, filterNode, limitNode, removeDuplicatesNode, sortNode, splitOutNode } from "./builtin/data"
+import { cryptoNode } from "./builtin/crypto"
+import { csvNode } from "./builtin/csv"
+import { dateTimeNode } from "./builtin/date-time"
+import { noOpNode } from "./builtin/no-op"
 import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
@@ -46,6 +50,12 @@ registerNode(mergeNode)
 registerNode(sendEmailNode)
 registerNode(respondToWebhookNode)
 registerNode(approvalNode)
+registerNode(dateTimeNode)
+registerNode(cryptoNode)
+registerNode(csvNode)
+registerNode(removeDuplicatesNode)
+registerNode(compareDatasetsNode)
+registerNode(noOpNode)
 
 export * from "./registry"
 export * from "./outputs"

@@ -397,6 +397,12 @@ retries this node starts the other automation again.
 | `limit` | `count`, `skip`, `from` (`start`/`end`), `items` | the first or last `count` items after skipping `skip` |
 | `aggregate` | `group_by` (path), `operations` (`[{ op, field, as }]`, op is `count`, `sum`, `avg`, `min`, `max`, `first`, `last`, `list` or `unique`), `items` | one object, or without `group_by` the object of the whole list; with `group_by` a list of `{ key, ...operations }`. Without operations it counts. `sum` and `avg` ignore values that are not numbers |
 | `split_out` | `field` (path to a list inside the input), `include` (paths of the parent to copy onto every item) | the list, so the next node can work on the items |
+| `remove_duplicates` | `fields` (paths that make two items the same; empty compares the whole item), `keep` (`first`/`last`), `items` | the list without repeats, in its original order |
+| `compare_datasets` | `a` (default: the input list), `b`, `key` (field that identifies an item), `fields` (what to compare; empty compares whole items) | `{ only_a, only_b, same, different }`, where `different` is `[{ key, a, b }]`. Saving is not refused for repeated keys, but the run fails on one, so remove duplicates first |
+| `date_time` | `operation` (`add`, `subtract`, `diff`, `start_of`, `end_of`, `format`), `value` (default: now), `other`, `amount`, `unit`, `format` (`iso`, `date`, `time`, `datetime`, `unix`, `unix_ms`), `timezone`, `as` | an ISO text, a number (`diff`, `unix`), or text for `format`. Dates without a zone are read as UTC; months are calendar months (31 Jan + 1 month is 28/29 Feb); weeks start on Monday. With `as` the result is put in that field of the input object |
+| `crypto` | `operation` (`hash`, `hmac`, `verify_hmac`, `uuid`, `random`, `base64_encode`, `base64_decode`), `value` (default: the input), `algorithm` (`sha256`, `sha512`, `sha1`, `md5`), `secret`, `signature`, `encoding` (`hex`/`base64`), `length`, `as` | the digest, signature, id or token; `verify_hmac` gives `true` or `false` using a constant-time comparison and ignores a prefix such as `sha256=`. Keep secrets in credentials and read them with `$credentials`. `uuid` and `random` give a new value each time a step runs, so a retried durable step differs |
+| `csv` | `operation` (`parse`/`stringify`), `text`, `items`, `delimiter`, `header` (default true), `columns` | parse: a list of objects (or of lists without `header`); every value is text, up to 10 MB and 100,000 rows. stringify: CSV text with `\r\n` line ends |
+| `no_op` | none | the input, unchanged |
 | `loop` | `items`, `batch_size` (1-1000, default 1) | outputs `loop` (the current item or batch) and `done` (the list of what the loop body made). Return wires in simple mode; an explicit Loop end in durable mode. See Loops |
 | `loop_end` | none | finishes one durable loop iteration with its input as the result |
 | `merge` | `mode` (`append`, `merge_objects`, `by_position`, `by_field`), `field`, `join` (`inner`, `left`, `outer`) | waits for every node that connects to it, then combines what they delivered. See Merge |
@@ -422,7 +428,7 @@ can edit automations can therefore do anything a workflow can do.
 
 ### Lists, loops and merging
 
-The data nodes (`filter`, `sort`, `limit`, `aggregate`, `split_out`) take a list
+The data nodes (`filter`, `sort`, `limit`, `aggregate`, `split_out`, `remove_duplicates`, `compare_datasets`) take a list
 from their `items` setting, or from the input when `items` is empty, and fail
 with a clear message when what they get is not a list. At most 100,000 items
 pass through one node. `filter` and `sort` evaluate their expression once per

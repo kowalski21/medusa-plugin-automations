@@ -208,3 +208,93 @@ export const splitOutNode: NodeDefinition<{ field?: string; include?: string[] }
     }
   },
 }
+
+/** JSON with object keys in a fixed order, so equal values give equal text. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`
+  if (isObject(value)) return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(",")}}`
+  return JSON.stringify(value) ?? "null"
+}
+
+/** Drops repeated items, judged by some fields or by the whole item. */
+export const removeDuplicatesNode: NodeDefinition<{ items?: unknown; fields?: string[]; keep?: string }> = {
+  type: "remove_duplicates",
+  label: "Remove duplicates",
+  description: "Keeps one item of each kind in a list. Items are the same when the chosen fields are equal, or when the whole item is, and the order of the list is kept.",
+  parameters: {
+    type: "object",
+    properties: {
+      items: ITEMS,
+      fields: { type: "array", items: { type: "string" }, description: "The fields that make two items the same, such as email or customer.id. Empty compares the whole item." },
+      keep: { enum: ["first", "last"], description: "Which of the repeated items stays: the first (default) or the last." },
+    },
+  },
+  execute: ({ parameters, input }) => {
+    const list = listFrom("remove_duplicates", parameters.items, input)
+    const fields = (Array.isArray(parameters.fields) ? parameters.fields : []).filter((f) => typeof f === "string" && f)
+    const keyOf = (item: unknown) => stable(fields.length ? fields.map((f) => getPath(item, f)) : item)
+    const kept = new Map<string, unknown>()
+    for (const item of list) {
+      const key = keyOf(item)
+      // a Map keeps the place of the first time a key was seen, so "last" swaps only the item
+      if (parameters.keep === "last" || !kept.has(key)) kept.set(key, item)
+    }
+    const output = [...kept.values()]
+    return { output, logs: [`removed ${list.length - output.length} of ${list.length} items`] }
+  },
+}
+
+/** Splits two lists by a key into what is only in one, what is in both and equal, and what is in both and different. */
+export const compareDatasetsNode: NodeDefinition<{ a?: unknown; b?: unknown; key?: string; fields?: string[] }> = {
+  type: "compare_datasets",
+  label: "Compare datasets",
+  description: "Compares list A with list B by a key. Gives what is only in A, only in B, in both and the same, and in both but different (with both versions).",
+  parameters: {
+    type: "object",
+    required: ["key", "b"],
+    properties: {
+      a: { description: "The first list, such as ={{ $json.local }}. Empty uses the list that reached this node." },
+      b: { description: "The second list, such as ={{ $('Fetch remote').json }}." },
+      key: { type: "string", description: "The field that identifies an item in both lists, such as id or sku." },
+      fields: { type: "array", items: { type: "string" }, description: "The fields to compare for differences. Empty compares the whole item." },
+    },
+  },
+  check: ({ key }) => (typeof key === "string" && !key.trim() ? ["parameters.key: say which field identifies an item"] : []),
+  execute: ({ parameters, input }) => {
+    const key = parameters.key?.trim()
+    if (!key) throw new MedusaError(MedusaError.Types.INVALID_DATA, "compare_datasets: key is needed")
+    if (parameters.b === undefined || parameters.b === null || parameters.b === "") {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "compare_datasets: list B is needed")
+    }
+    const a = listFrom("compare_datasets", parameters.a, input)
+    const b = listFrom("compare_datasets (B)", parameters.b, undefined)
+    const fields = (Array.isArray(parameters.fields) ? parameters.fields : []).filter((f) => typeof f === "string" && f)
+    const signature = (item: unknown) => stable(fields.length ? fields.map((f) => getPath(item, f)) : item)
+    const index = (list: unknown[], name: string) => {
+      const map = new Map<string, unknown>()
+      for (const item of list) {
+        const id = getPath(item, key)
+        if (id === undefined || id === null) throw new MedusaError(MedusaError.Types.INVALID_DATA, `compare_datasets: an item of ${name} has no "${key}"`)
+        const text = stable(id)
+        if (map.has(text)) throw new MedusaError(MedusaError.Types.INVALID_DATA, `compare_datasets: ${name} has "${key}" ${text} more than once; remove duplicates first`)
+        map.set(text, item)
+      }
+      return map
+    }
+    const left = index(a, "A")
+    const right = index(b, "B")
+    const only_a: unknown[] = []
+    const same: unknown[] = []
+    const different: { key: unknown; a: unknown; b: unknown }[] = []
+    for (const [id, item] of left) {
+      if (!right.has(id)) only_a.push(item)
+      else if (signature(item) === signature(right.get(id))) same.push(item)
+      else different.push({ key: getPath(item, key), a: item, b: right.get(id) })
+    }
+    const only_b = [...right].filter(([id]) => !left.has(id)).map(([, item]) => item)
+    return {
+      output: { only_a, only_b, same, different },
+      logs: [`only in A ${only_a.length}, only in B ${only_b.length}, same ${same.length}, different ${different.length}`],
+    }
+  },
+}
