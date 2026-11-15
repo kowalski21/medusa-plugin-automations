@@ -17,7 +17,7 @@ import { MedusaError } from "@medusajs/framework/utils"
 import { notifyRunFailed } from "../failure-handler"
 import AutomationModuleService from "../modules/automation/service"
 import { getNode } from "../nodes"
-import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "../runner/run-node"
+import { buildExpressionContext, continuesOnError, errorContinuation, forLog, makeEvaluate, resolveNodeParameters } from "../runner/run-node"
 import { TRIGGER_NODE_TYPE, validateGraph } from "../runner/validate-graph"
 import {
   AUTOMATION_MODULE,
@@ -339,6 +339,15 @@ function buildNodeStep(
       } catch (error) {
         const message = session.redact((error as Error)?.message ?? String(error))
         const finalAttempt = attempt > maxRetries
+
+        if (finalAttempt && continuesOnError(node)) {
+          // retries are used up: the run goes on with the error as this node's output
+          const { output, branch } = errorContinuation(node, message)
+          await recordNodeRun(service, run.run_id, session.redact({
+            ...base, status: "failed", error: message, output: forLog(output), branch, finished_at: new Date().toISOString(),
+          }), { result_data: seal(container, { output }) })
+          return new StepResponse<DurableStepOutput, CompensationData>({ skipped: false, output, branch })
+        }
 
         await recordNodeRun(
           service,

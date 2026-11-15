@@ -228,3 +228,43 @@ describe("merge", () => {
     expect(merged).toEqual([{ list: [10, 20] }])
   })
 })
+
+describe("on_error", () => {
+  const boom = (extra: Record<string, unknown> = {}) => ({ id: "b", name: "Boom", type: "test_boom_on", parameters: { on: "x" }, ...extra }) as any
+  const graph = (node: any, wires: AutomationGraph["connections"]): AutomationGraph => ({
+    nodes: [t, node, { id: "n", name: "Next", type: "test_collect" }, { id: "r", name: "Recover", type: "test_collect" }],
+    connections: [{ source: "t", target: "b" }, ...wires],
+  })
+
+  it("fails the run by default", async () => {
+    expect((await run(graph(boom(), [{ source: "b", target: "n" }]), "x")).status).toBe("failed")
+  })
+
+  it("continues from the main output with the error as data", async () => {
+    const result = await run(graph(boom({ on_error: "continue" }), [{ source: "b", target: "n" }]), "x")
+    expect(result.status).toBe("success")
+    expect(seen).toEqual([{ error: { message: "bad item", node: "Boom" } }])
+    expect(result.node_runs[1]).toMatchObject({ status: "failed", error: "bad item", branch: "main" })
+  })
+
+  it("follows the error output, and the normal output when nothing fails", async () => {
+    const wires = [{ source: "b", target: "n" }, { source: "b", target: "r", output: "error" }]
+    const failing = graph(boom({ on_error: "branch" }), wires)
+    expect(validateGraph(failing, { mode: "simple" })).toEqual([])
+    await run(failing, "x")
+    expect(seen).toEqual([{ error: { message: "bad item", node: "Boom" } }])
+    seen.length = 0
+    await run(failing, "ok")
+    expect(seen).toEqual(["ok"])
+  })
+
+  it("only has an error output when asked for, and not on a loop or trigger", () => {
+    const wire = [{ source: "b", target: "r", output: "error" }]
+    const branching = (extra: Record<string, unknown> = {}) => ({ id: "b", name: "Check", type: "if", parameters: { condition: "true" }, ...extra }) as any
+    expect(validateGraph(graph(branching(), wire), { mode: "simple" }).join()).toMatch(/no output "error"/)
+    expect(validateGraph(graph(branching({ on_error: "branch" }), wire), { mode: "simple" })).toEqual([])
+    const loop = { id: "b", name: "Loop", type: "loop", on_error: "continue" } as any
+    expect(validateGraph(graph(loop, []), { mode: "simple" }).join()).toMatch(/cannot carry on after an error/)
+    expect(validateGraph(graph(boom({ on_error: "sometimes" }), []), { mode: "simple" }).join()).toMatch(/on_error must be/)
+  })
+})

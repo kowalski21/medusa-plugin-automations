@@ -5,6 +5,15 @@ import { AutomationTrigger } from "../types"
 const MAX_LOGGED_VALUE_LENGTH = 50_000
 
 /** Keeps the run log bounded: oversized values are replaced by a marker. */
+/** True when a failure of this node should not fail the run. */
+export const continuesOnError = (node: { type: string; on_error?: string }) =>
+  (node.on_error === "continue" || node.on_error === "branch") && node.type !== "trigger"
+
+/** What a node that carries on after a failure hands to the next one, and the output it leaves by. */
+export function errorContinuation(node: { name: string; on_error?: string }, message: string): { output: unknown; branch: string } {
+  return { output: { error: { message, node: node.name } }, branch: node.on_error === "branch" ? "error" : "main" }
+}
+
 export function forLog(value: unknown): unknown {
   let serialised: string | undefined
   try {

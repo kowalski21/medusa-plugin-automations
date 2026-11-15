@@ -206,7 +206,7 @@ export function AutomationCanvas({
             node,
             title: node.name,
             subtitle: node.type === TRIGGER_TYPE ? describeTrigger(automation) : describeNode(node) ?? workflow?.label ?? null,
-            outputs: outputsOf({ outputs: info?.outputs, outputsFrom: info?.outputs_from }, node.parameters),
+            outputs: outputsOf({ outputs: info?.outputs, outputsFrom: info?.outputs_from }, node.parameters, node.on_error),
             state: loopIsActive && loopBodyIds.has(node.id) && !childStepIds.has(node.id)
               ? "idle"
               : nodeState(node.id, latest),

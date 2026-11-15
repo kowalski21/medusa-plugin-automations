@@ -9,7 +9,7 @@ import {
   AutomationTrigger,
   NodeRun,
 } from "../types"
-import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
+import { buildExpressionContext, continuesOnError, errorContinuation, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
 import { TRIGGER_NODE_TYPE, validateGraph } from "./validate-graph"
 
 export type ExecuteGraphInput = {
@@ -287,6 +287,21 @@ export async function executeGraph({
       })
 
       if (stopped) return canceledResult()
+
+      if (continuesOnError(node)) {
+        // the run goes on with the error as this node's output
+        const { output, branch } = errorContinuation(node, redact(message))
+        nodeRuns[nodeRuns.length - 1].output = redact(forLog(output))
+        nodeRuns[nodeRuns.length - 1].branch = branch
+        finalOutput = output
+        outputsByName[node.name] = output
+        for (const connection of graph.connections) {
+          if (connection.source === node.id && (connection.output ?? "main") === branch) {
+            queue.push({ node: nodesById.get(connection.target)!, input: output, from: node.id })
+          }
+        }
+        continue
+      }
       return {
         status: "failed",
         node_runs: nodeRuns,

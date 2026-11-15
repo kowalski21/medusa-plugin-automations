@@ -426,6 +426,25 @@ rollback.
 `run_workflow` can run any workflow registered in the application. Anyone who
 can edit automations can therefore do anything a workflow can do.
 
+### When a node fails
+
+By default a failing node fails the run. A node's `on_error` setting changes
+that, in simple and durable mode alike ("If this node fails" in the editor):
+
+| `on_error` | What happens |
+|---|---|
+| `stop` (default) | the run fails |
+| `continue` | the run goes on from the node's normal output, and the next node receives `{ error: { message, node } }` instead of data |
+| `branch` | the node gets an extra `error` output; a failure follows it with `{ error: { message, node } }`, and success follows the normal output |
+
+The node still shows as failed in the run log, but the run can succeed. In
+durable mode `on_error` applies once the node's retries are used up, and the
+earlier attempts are logged as before; a step timeout is not caught and still
+fails the run. A node that carries on has nothing to undo, so it is not
+compensated if a later node fails. `trigger`, `loop` and `loop_end` cannot use
+it. Use `{{ $json.error.message }}` downstream, or an If node on `$json.error`
+after `continue`.
+
 ### Lists, loops and merging
 
 The data nodes (`filter`, `sort`, `limit`, `aggregate`, `split_out`, `remove_duplicates`, `compare_datasets`) take a list

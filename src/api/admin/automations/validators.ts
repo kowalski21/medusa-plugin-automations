@@ -12,6 +12,7 @@ const AutomationNode = z.object({
       timeout_seconds: z.number().int().min(1).max(3600).optional(),
     })
     .optional(),
+  on_error: z.enum(["stop", "continue", "branch"]).optional(),
   pinned: z
     .object({ output: z.unknown() })
     .refine((p) => JSON.stringify(p.output ?? null).length <= 100_000, "Pinned data is limited to 100 KB")

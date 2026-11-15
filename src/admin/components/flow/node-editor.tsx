@@ -329,6 +329,28 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         />
       )}
 
+      {!["trigger", "loop", "loop_end"].includes(node.type) && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <Label size="small" weight="plus">If this node fails</Label>
+          <select
+            aria-label="If this node fails"
+            value={node.on_error ?? "stop"}
+            onChange={(e) => onChange({ on_error: e.target.value === "stop" ? undefined : (e.target.value as AutomationNode["on_error"]) })}
+            style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-base, #e4e4e7)", background: "var(--bg-field, #fff)", color: "inherit", fontSize: 13 }}
+          >
+            <option value="stop">Fail the run</option>
+            <option value="continue">Continue with the error as output</option>
+            <option value="branch">Follow the error output</option>
+          </select>
+          {node.on_error && node.on_error !== "stop" && (
+            <Text size="xsmall" className="text-ui-fg-muted">
+              The next node receives <code>{"{ error: { message, node } }"}</code>.
+              {durable ? " Applies after the retries are used up; a timeout still fails the run." : ""}
+            </Text>
+          )}
+        </div>
+      )}
+
       {durable && node.type !== "trigger" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <Label size="small" weight="plus">Options (durable)</Label>

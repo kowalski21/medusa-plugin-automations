@@ -38,6 +38,13 @@ export type AutomationNode = {
   parameters?: Record<string, unknown>
   options?: AutomationNodeOptions
   /**
+   * What a failure of this node does. `stop` (the default) fails the run. `continue` carries on from
+   * the main output with `{ error: { message, node } }` as the data. `branch` follows the node's
+   * extra `error` output with that data instead. Works in both modes; in durable mode it applies
+   * once the node's retries are used up.
+   */
+  on_error?: "stop" | "continue" | "branch"
+  /**
    * Fixed sample output. Manual test runs skip this node and pass the sample
    * on instead, so later nodes can be built against stable data. Scheduled,
    * event and webhook runs ignore it.

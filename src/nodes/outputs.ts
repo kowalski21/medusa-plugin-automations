@@ -20,8 +20,18 @@ export type OutputSource = {
 /** The output names of one node, given its settings. */
 export function outputsOf(
   source: OutputSource,
-  parameters?: Record<string, unknown> | null
+  parameters?: Record<string, unknown> | null,
+  onError?: string | null
 ): string[] {
+  const names = baseOutputs(source, parameters)
+  // a node set to follow its errors gets one more output, unless it never continues anywhere
+  return onError === "branch" && !names.includes(ERROR_OUTPUT) ? [...names, ERROR_OUTPUT] : names
+}
+
+/** The output a failing node follows when its `on_error` is `branch`. */
+export const ERROR_OUTPUT = "error"
+
+function baseOutputs(source: OutputSource, parameters?: Record<string, unknown> | null): string[] {
   const from = source.outputsFrom
   if (!from) {
     return source.outputs ?? ["main"]

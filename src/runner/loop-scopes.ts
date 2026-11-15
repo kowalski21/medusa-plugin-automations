@@ -54,7 +54,7 @@ export function loopScopes(graph: AutomationGraph): {
       }
       const definition = getNode(node.type)
       if (!definition) continue
-      const outputs = outputsOf(definition, node.parameters)
+      const outputs = outputsOf(definition, node.parameters, node.on_error)
       if (!outputs.length) errors.push(`Loop "${loop.name}": "${node.name}" must continue to Loop end`)
       for (const output of outputs) {
         if (!graph.connections.some((wire) => wire.source === id && (wire.output ?? "main") === output && body.has(wire.target))) {

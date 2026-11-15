@@ -123,6 +123,14 @@ export function validateGraph(
       )
     }
 
+    if (node.on_error !== undefined) {
+      if (!["stop", "continue", "branch"].includes(node.on_error)) {
+        errors.push(`Node "${node.name}": on_error must be stop, continue or branch`)
+      } else if (node.on_error !== "stop" && ["trigger", "loop", "loop_end"].includes(node.type)) {
+        errors.push(`Node "${node.name}" (${node.type}) cannot carry on after an error; use stop`)
+      }
+    }
+
     if (node.type === "loop" && mode === "durable" && node.options && Object.keys(node.options).length) {
       errors.push(`Loop "${node.name}": configure retries and timeouts on its body nodes instead`)
     }
@@ -194,7 +202,7 @@ export function validateGraph(
       const source = byId.get(connection.source)
       const definition = source && getNode(source.type)
       if (!source || !definition || workflowIdOf(source.type)) continue
-      const available = outputsOf(definition, source.parameters)
+      const available = outputsOf(definition, source.parameters, source.on_error)
       const used = connection.output ?? "main"
       if (definition.outputs !== undefined && !available.includes(used)) {
         errors.push(
