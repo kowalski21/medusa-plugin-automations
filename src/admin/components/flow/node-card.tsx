@@ -50,6 +50,8 @@ export type CardData = {
   pulsing?: boolean
   /** When a waiting node resumes; shown as a countdown. */
   waitingUntil?: string | null
+  /** Progress through a durable loop and its current iteration. */
+  loopProgress?: string
 }
 
 export type CardNode = Node<CardData, "automation">
@@ -348,6 +350,11 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
         {data.subtitle && (
           <div style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 10.5, color: "var(--fg-subtle, #71717a)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {data.subtitle}
+          </div>
+        )}
+        {data.loopProgress && (
+          <div style={{ marginTop: 2, color: "var(--tag-orange-text, #b45309)", fontSize: 10.5, fontWeight: 600, whiteSpace: "nowrap" }}>
+            {data.loopProgress}
           </div>
         )}
         {data.state === "waiting" && data.waitingUntil && (

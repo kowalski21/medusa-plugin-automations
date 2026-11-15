@@ -144,10 +144,10 @@ export const useAutomationRuns = (id: string) =>
     queryFn: () =>
       sdk.client.fetch<{ runs: AutomationRun[]; count: number }>(
         `/admin/automations/${id}/runs`,
-        { query: { limit: 30 } }
+        { query: { limit: 30 }, cache: "no-store" }
       ),
     refetchInterval: (query) =>
-      isActive(query.state.data?.runs[0]?.status) ? 2000 : false,
+      query.state.data?.runs.some((run) => isActive(run.status)) ? 2000 : false,
   })
 
 export const useNodeTypes = () =>
@@ -424,9 +424,10 @@ export const useAutomationRun = (id: string, runId: string | undefined) =>
   useQuery({
     queryKey: ["automation-run", id, runId],
     enabled: Boolean(runId),
-    staleTime: 30_000,
+    staleTime: 0,
     retry: false,
-    queryFn: () => sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/runs/${runId}`),
+    refetchInterval: (query) => isActive(query.state.data?.run.status) ? 2000 : false,
+    queryFn: () => sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/runs/${runId}`, { cache: "no-store" }),
   })
 
 export type CapturedCall = { body: unknown; query: Record<string, unknown>; received_at: string }
@@ -555,11 +556,12 @@ export const useDeleteCredential = () => {
   })
 }
 
-export type LoopIteration = { id: string; iteration: number; status: AutomationRunStatus; error: string | null }
+export type LoopIteration = { id: string; iteration: number; status: AutomationRunStatus; error: string | null; node_runs?: { items: NodeRun[] } }
 export const useLoopIterations = (automationId: string, runId: string, loopId: string, enabled: boolean, active: boolean) =>
   useQuery({
     queryKey: ["automation-loop-iterations", runId, loopId],
     enabled,
+    staleTime: 0,
     refetchInterval: active ? 2000 : false,
-    queryFn: () => sdk.client.fetch<{ iterations: LoopIteration[] }>(`/admin/automations/${automationId}/runs/${runId}/loops/${loopId}/iterations`),
+    queryFn: () => sdk.client.fetch<{ iterations: LoopIteration[] }>(`/admin/automations/${automationId}/runs/${runId}/loops/${loopId}/iterations`, { cache: "no-store" }),
   })

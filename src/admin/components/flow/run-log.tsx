@@ -22,22 +22,42 @@ type Props = {
   onSelect: (nodeId: string) => void
 }
 
-function LoopProgress({ run, item }: { run: AutomationRun; item: NodeRun }) {
-  const [open, setOpen] = useState(false)
+export function LoopProgress({ automationId, runId, item, defaultOpen = false }: { automationId: string; runId: string; item: NodeRun; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
   const progress = item.loop!
-  const { data, isPending, isError } = useLoopIterations(run.automation_id, run.id, progress.id, open, item.status === "waiting")
+  const { data, isPending, isError } = useLoopIterations(automationId, runId, progress.id, true, item.status === "waiting")
+  const iterations = data?.iterations ?? []
+  const completed = iterations.filter((iteration) => iteration.status === "success").length
+  const current = iterations.find((iteration) => iteration.status === "running" || iteration.status === "waiting")
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)} style={{ padding: "4px 24px 8px 60px", fontSize: 12 }}>
-      <summary style={{ cursor: "pointer" }}>{progress.completed} of {progress.total} iterations complete</summary>
+      <summary style={{ cursor: "pointer" }}>
+        {completed} of {progress.total} iterations complete
+        {current ? ` · Iteration ${current.iteration + 1} in progress` : ""}
+        {isPending ? " · Updating…" : ""}
+      </summary>
       <div style={{ maxHeight: 160, overflowY: "auto", padding: "4px 0" }}>
-        {isPending && "Loading iterations…"}
+        {isPending && iterations.length === 0 && "Loading iterations…"}
         {isError && "Could not load iteration history."}
-        {data?.iterations.map((iteration) => (
-          <div key={iteration.id}>
-            <Link className="text-ui-fg-interactive" to={`/automations/${run.automation_id}?run=${iteration.id}`}>Iteration {iteration.iteration + 1}</Link>
-            {` · ${iteration.status}`}{iteration.error ? ` · ${iteration.error}` : ""}
+        {iterations.map((iteration) => {
+          const steps = iteration.node_runs?.items ?? []
+          const succeeded = steps.filter((step) => step.status === "success").length
+          return (
+          <div key={iteration.id} style={{ padding: "3px 0 6px" }}>
+            <div>
+              <Link className="text-ui-fg-interactive" to={`/automations/${automationId}?run=${iteration.id}`}>Iteration {iteration.iteration + 1}</Link>
+              {` · ${iteration.status}`}
+              {steps.length > 0 ? ` · ${succeeded}/${steps.length} steps succeeded` : " · Starting steps…"}
+              {iteration.error ? ` · ${iteration.error}` : ""}
+            </div>
+            {open && steps.length > 0 && (
+              <div style={{ paddingLeft: 12, color: "var(--fg-subtle, #71717a)" }}>
+                {steps.map((step, index) => <div key={`${step.node_id}:${index}`}>{step.node_name} · {step.status}</div>)}
+              </div>
+            )}
           </div>
-        ))}
+          )
+        })}
       </div>
     </details>
   )
@@ -130,7 +150,7 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
                 {item.error ?? (item.logs?.length ? "logged ↓" : (item.branch && item.branch !== "main" ? `→ ${item.branch}  ` : "") + preview(item.output))}
               </span>
             </div>
-            {item.loop && <LoopProgress run={run} item={item} />}
+            {item.loop && <LoopProgress automationId={run.automation_id} runId={run.id} item={item} />}
             {item.logs?.length ? (
               <pre
                 style={{

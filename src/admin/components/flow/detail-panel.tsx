@@ -7,6 +7,7 @@ import { ApprovalForm } from "../approval-form"
 import { Countdown } from "./countdown"
 import { JsonView } from "./json-view"
 import { ErrorAlert } from "./error-alert"
+import { LoopProgress } from "./run-log"
 
 const COLOR: Record<NodeState, "green" | "red" | "orange" | "grey"> = {
   idle: "grey",
@@ -164,6 +165,12 @@ export function NodeDetail({ automation, nodeId, nodeRun, state, nodeInfo, workf
             remindedAt={nodeRun.pending.reminded_at}
             reminderError={nodeRun.pending.reminder_error}
           />
+        </Section>
+      )}
+
+      {nodeRun?.loop && runId && (
+        <Section title="Loop progress">
+          <LoopProgress automationId={automation.id} runId={runId} item={nodeRun} defaultOpen />
         </Section>
       )}
 

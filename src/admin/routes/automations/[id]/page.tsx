@@ -732,6 +732,7 @@ const AutomationPage = () => {
               errors={problems?.byNode}
               edit={editing ? handlers : undefined}
               runStatus={editing ? undefined : replaying ? "running" : overlayRun?.status}
+              runId={editing ? undefined : overlayRun?.id}
               waitingUntil={editing ? undefined : overlayRun?.waiting_until}
             />
           </ReactFlowProvider>

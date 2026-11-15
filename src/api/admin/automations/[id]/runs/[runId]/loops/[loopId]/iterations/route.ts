@@ -12,7 +12,7 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     throw new MedusaError(MedusaError.Types.NOT_FOUND, "Loop not found for this run")
   }
   const iterations = await service.listAutomationRuns({ loop_id: loop.id }, {
-    select: ["id", "iteration", "status", "error", "created_at", "finished_at"], order: { iteration: "ASC" }, take: 1000,
+    select: ["id", "iteration", "status", "error", "node_runs", "created_at", "finished_at"], order: { iteration: "ASC" }, take: 1000,
   })
   res.json({ iterations })
 }

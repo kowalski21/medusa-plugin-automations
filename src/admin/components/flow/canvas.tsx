@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@medusajs/ui"
 import type { NodeRun } from "../../../types"
 import { isNoteId, NOTE_STYLE, type Note } from "../../lib/notes"
-import type { Automation, NodeTypeInfo, WorkflowInfo } from "../../lib/api"
+import { useLoopIterations, type Automation, type NodeTypeInfo, type WorkflowInfo } from "../../lib/api"
 import { outputsOf } from "../../../nodes/outputs"
 import { TRIGGER_TYPE } from "../../lib/graph-edit"
 import { edgeKey, layoutGraph } from "../../lib/layout"
@@ -68,6 +68,8 @@ type Props = {
   edit?: EditHandlers
   /** Status of the run drawn over the graph; a running one pulses where it is. */
   runStatus?: string
+  /** Run id, used to load the current durable loop iteration. */
+  runId?: string
   /** When the run's wait node resumes it, while the run is waiting. */
   waitingUntil?: string | null
 }
@@ -87,6 +89,7 @@ export function AutomationCanvas({
   errors,
   edit,
   runStatus,
+  runId,
   waitingUntil,
 }: Props) {
   const { graph } = automation
@@ -94,6 +97,45 @@ export function AutomationCanvas({
   const chosen = useMemo(() => new Set(selectedIds), [selectedIds])
   const paneWidth = useStore((s) => s.width)
   const paneHeight = useStore((s) => s.height)
+  const loopRun = useMemo(
+    () => [...(nodeRuns ?? [])].reverse().find((item) => item.node_type === "loop" && item.loop),
+    [nodeRuns]
+  )
+  const loopIsActive = Boolean(loopRun?.status === "waiting" && (runStatus === "running" || runStatus === "waiting"))
+  const loopIterations = useLoopIterations(
+    automation.id,
+    runId ?? "",
+    loopRun?.loop?.id ?? "",
+    Boolean(runId && loopRun?.loop),
+    loopIsActive
+  )
+  const selectedIteration = useMemo(() => {
+    const iterations = loopIterations.data?.iterations ?? []
+    return iterations.find((item) => item.status === "running" || item.status === "waiting") ?? iterations.at(-1)
+  }, [loopIterations.data])
+  const loopBodyIds = useMemo(() => {
+    if (!loopRun) return new Set<string>()
+    const queue = graph.connections
+      .filter((connection) => connection.source === loopRun.node_id && (connection.output ?? "main") === "loop")
+      .map((connection) => connection.target)
+    const visited = new Set<string>()
+    while (queue.length) {
+      const id = queue.shift()!
+      if (visited.has(id)) continue
+      visited.add(id)
+      if (graph.nodes.find((node) => node.id === id)?.type === "loop_end") continue
+      for (const connection of graph.connections) {
+        if (connection.source === id) queue.push(connection.target)
+      }
+    }
+    return visited
+  }, [graph, loopRun])
+  const childSteps = (selectedIteration?.node_runs?.items ?? []).filter((item) => loopBodyIds.has(item.node_id))
+  const childStepIds = useMemo(() => new Set(childSteps.map((item) => item.node_id)), [childSteps])
+  const displayRuns = useMemo(() => {
+    if (!childSteps.length) return nodeRuns
+    return [...(nodeRuns ?? []).filter((item) => !loopBodyIds.has(item.node_id)), ...childSteps]
+  }, [nodeRuns, loopBodyIds, childSteps])
 
   // bring a newly added node into view
   const nodeCount = useRef(graph.nodes.length)
@@ -112,8 +154,9 @@ export function AutomationCanvas({
   }, [edit])
 
   const layout = useMemo(() => layoutGraph(graph), [graph])
-  const latest = useMemo(() => (nodeRuns ? latestByNode(nodeRuns) : undefined), [nodeRuns])
-  const counts = useMemo(() => (nodeRuns ? runCounts(nodeRuns) : undefined), [nodeRuns])
+  const latest = useMemo(() => (displayRuns ? latestByNode(displayRuns) : undefined), [displayRuns])
+  const counts = useMemo(() => (displayRuns ? runCounts(displayRuns) : undefined), [displayRuns])
+  const completedSteps = childSteps.filter((item) => item.status === "success").length
 
   const live = useMemo(
     () =>
@@ -164,7 +207,12 @@ export function AutomationCanvas({
             title: node.name,
             subtitle: node.type === TRIGGER_TYPE ? describeTrigger(automation) : describeNode(node) ?? workflow?.label ?? null,
             outputs: outputsOf({ outputs: info?.outputs, outputsFrom: info?.outputs_from }, node.parameters),
-            state: nodeState(node.id, latest),
+            state: loopIsActive && loopBodyIds.has(node.id) && !childStepIds.has(node.id)
+              ? "idle"
+              : nodeState(node.id, latest),
+            loopProgress: node.id === loopRun?.node_id && loopRun.loop
+              ? `Iteration ${(selectedIteration?.iteration ?? 0) + 1}/${loopRun.loop.total} · ${completedSteps}/${loopBodyIds.size} steps`
+              : undefined,
             unreachable: !edit && layout.unreachable.has(node.id),
             canRollback: Boolean(workflow?.can_rollback),
             runs: counts?.get(node.id) ?? 0,
@@ -178,14 +226,15 @@ export function AutomationCanvas({
         }
       }),
     ],
-    [graph, layout, positions, latest, counts, nodeInfo, workflowInfo, chosen, noteNodes, errors, edit, automation.execution_mode, live, flow, runStatus, waitingUntil]
+    [graph, layout, positions, latest, counts, nodeInfo, workflowInfo, chosen, noteNodes, errors, edit, automation.execution_mode, live, flow, runStatus, waitingUntil, loopRun, selectedIteration, completedSteps, loopBodyIds]
   )
 
   const edges = useMemo<Edge[]>(
     () =>
       graph.connections.map((connection) => {
-        const taken = wasTaken(connection, latest)
         const output = connection.output ?? "main"
+        const loopEntryTaken = connection.source === loopRun?.node_id && output === "loop" && childStepIds.has(connection.target)
+        const taken = loopEntryTaken || wasTaken(connection, latest)
         const loop = layout.backEdges.has(edgeKey(connection))
         const flowing = live?.edges.has(connection) ?? false
         const chosen = Boolean(edit) && selectedEdge === edgeKey(connection)
@@ -221,7 +270,7 @@ export function AutomationCanvas({
           labelBgStyle: { fill: "var(--bg-base, #fff)" },
         }
       }),
-    [graph, layout, latest, edit, live, selectedEdge]
+    [graph, layout, latest, edit, live, selectedEdge, loopRun, childStepIds]
   )
 
   const onNodesChange = useCallback(
