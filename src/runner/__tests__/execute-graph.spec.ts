@@ -1,5 +1,5 @@
 import { registerNode } from "../../nodes"
-import { isInternalAddress } from "../../nodes/builtin/http-request"
+import { isForbiddenAddress, isOwnAddress } from "../../nodes/builtin/http-request"
 import { AutomationGraph } from "../../types"
 import { executeGraph, validateGraph } from ".."
 
@@ -171,23 +171,51 @@ describe("validateGraph", () => {
 })
 
 describe("http_request address guard", () => {
-  it.each([
-    "127.0.0.1",
-    "10.1.2.3",
-    "172.16.0.1",
-    "192.168.1.1",
-    "169.254.169.254",
-    "::1",
-    "::ffff:127.0.0.1",
-    "::ffff:10.0.0.1",
-    "fd00::1",
-    "fe80::1",
-    "not-an-ip",
-  ])("blocks %s", (address) => {
-    expect(isInternalAddress(address)).toBe(true)
+  it.each(["169.254.169.254", "169.254.1.1", "::ffff:169.254.169.254", "fe80::1", "not-an-ip"])("never allows %s", (address) => {
+    expect(isForbiddenAddress(address)).toBe(true)
   })
 
-  it.each(["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"])("allows %s", (address) => {
-    expect(isInternalAddress(address)).toBe(false)
+  it.each(["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "::1", "::ffff:127.0.0.1", "fd00::1", "8.8.8.8", "2606:4700:4700::1111"])(
+    "lets %s through the forbidden list",
+    (address) => {
+      expect(isForbiddenAddress(address)).toBe(false)
+    }
+  )
+
+  it.each(["127.0.0.1", "127.1.2.3", "0.0.0.0", "::1", "::", "::ffff:127.0.0.1"])("treats %s as this machine", (address) => {
+    expect(isOwnAddress(address)).toBe(true)
+  })
+
+  it.each(["8.8.8.8", "10.254.254.254", "2606:4700:4700::1111"])("does not treat %s as this machine", (address) => {
+    expect(isOwnAddress(address)).toBe(false)
+  })
+})
+
+describe("http_request and the server itself", () => {
+  const { httpRequestNode } = require("../../nodes/builtin/http-request")
+  const call = (url: string, env: Record<string, string> = {}) => {
+    const saved = { ...process.env }
+    Object.assign(process.env, env)
+    return httpRequestNode
+      .execute({ parameters: { url, timeout_ms: 500 }, input: null, container: { resolve: () => ({}) } })
+      .then(() => "ok", (e: Error) => e.message)
+      .finally(() => { process.env = saved })
+  }
+
+  it("refuses this server's own port on this machine, however it is addressed", async () => {
+    expect(await call("http://localhost:9000/admin")).toMatch(/is this server/)
+    expect(await call("http://127.0.0.1:9000/")).toMatch(/is this server/)
+    expect(await call("http://[::1]:7001/", { PORT: "7001" })).toMatch(/is this server/)
+  })
+
+  it("refuses its public addresses, and metadata", async () => {
+    expect(await call("http://shop.example.test:8080/x", { MEDUSA_BACKEND_URL: "http://shop.example.test:8080" })).toMatch(/is this server/)
+    expect(await call("http://169.254.169.254/latest/meta-data/")).toMatch(/not allowed/)
+  })
+
+  it("lets it reach other services on this machine", async () => {
+    // nothing listens there, so the request is attempted and fails to connect rather than being refused
+    const message = await call("http://127.0.0.1:1/")
+    expect(message).not.toMatch(/is this server|not allowed/)
   })
 })

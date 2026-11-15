@@ -410,10 +410,23 @@ retries this node starts the other automation again.
 | `respond_to_webhook` | `status` (200-599, default 200), `body` (default: the input), `headers` | `{ status, headers, body }`; see Answering a webhook |
 | `approval` | `title`, `message`, `timeout` and `timeout_unit` (`minutes`, `hours` (default) or `days`; default 7 days, 1 minute to 90 days), `reminder_after` and `reminder_unit`, `reminder_to`, `reminder_template` | durable mode only; the input with `approval` added, on output `approved`, `rejected` or `timed_out`. See Human approval |
 
-`http_request` refuses loopback, private and link-local addresses, does not
-follow redirects and reads at most 1 MB. The hostname is checked before the
-request is made, so DNS that changes in between can defeat the check: use an
-egress firewall if untrusted people can edit automations.
+`http_request` can call other services on the machine and in its network
+(`localhost`, private ranges), as well as the internet. It refuses:
+
+- **This server itself**: its own port on any address of this machine (`PORT`,
+  default 9000), and any name it is known by: the admin backend URL,
+  `MEDUSA_BACKEND_URL`, and the comma list in `AUTOMATIONS_SELF_URLS` (set it
+  if the server is also reached through a proxy or another port). Otherwise an
+  automation could call the admin and store APIs with the server's own power.
+  A different DNS name that points at this server cannot be recognised.
+- **Link-local addresses** (`169.254.0.0/16`, `fe80::/10`), which include cloud
+  metadata endpoints such as `169.254.169.254`.
+
+It does not follow redirects and reads at most 1 MB. The hostname is checked
+before the request is made, so DNS that changes in between can defeat the
+check: use an egress firewall if untrusted people can edit automations. Because
+private addresses are reachable, anyone who can edit automations can reach
+every service the server can, such as a database admin page or an internal API.
 
 In durable mode `run_workflow` runs the workflow the way Medusa runs a nested
 workflow: if a later node fails for good, the workflow's own compensation (the

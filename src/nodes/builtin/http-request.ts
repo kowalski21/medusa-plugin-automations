@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises"
 import { BlockList, isIP } from "node:net"
+import { networkInterfaces } from "node:os"
 import { MedusaError } from "@medusajs/framework/utils"
 import { authFor, hostAllowed } from "../../credentials"
 import { NodeDefinition } from "../registry"
@@ -23,37 +24,68 @@ const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_TIMEOUT_MS = 60_000
 
 /**
- * Addresses an automation must not reach: loopback, private ranges,
- * link-local (which includes cloud metadata endpoints) and unique-local IPv6.
+ * Addresses an automation can never reach: link-local, which includes cloud metadata endpoints
+ * (169.254.169.254) and carries credentials for the machine, and unspecified/malformed addresses.
  */
-const internalAddresses = new BlockList()
-internalAddresses.addSubnet("0.0.0.0", 8)
-internalAddresses.addSubnet("10.0.0.0", 8)
-internalAddresses.addSubnet("100.64.0.0", 10)
-internalAddresses.addSubnet("127.0.0.0", 8)
-internalAddresses.addSubnet("169.254.0.0", 16)
-internalAddresses.addSubnet("172.16.0.0", 12)
-internalAddresses.addSubnet("192.168.0.0", 16)
-internalAddresses.addAddress("::", "ipv6")
-internalAddresses.addAddress("::1", "ipv6")
-internalAddresses.addSubnet("fc00::", 7, "ipv6")
-internalAddresses.addSubnet("fe80::", 10, "ipv6")
+const neverAllowed = new BlockList()
+neverAllowed.addSubnet("169.254.0.0", 16)
+neverAllowed.addSubnet("fe80::", 10, "ipv6")
 
-export function isInternalAddress(address: string): boolean {
-  const family = isIP(address)
-  if (family === 0) {
-    return true
+/** Addresses that lead back to the machine this server runs on. */
+const loopback = new BlockList()
+loopback.addSubnet("0.0.0.0", 8)
+loopback.addSubnet("127.0.0.0", 8)
+loopback.addAddress("::", "ipv6")
+loopback.addAddress("::1", "ipv6")
+
+/** `::ffff:10.0.0.1` is the IPv4 address 10.0.0.1. */
+const plain = (address: string) => address.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, "$1")
+
+const check = (list: BlockList, address: string) => {
+  const family = isIP(plain(address))
+  return family !== 0 && list.check(plain(address), family === 6 ? "ipv6" : "ipv4")
+}
+
+/** True for an address that can never be called, and for text that is not an address at all. */
+export function isForbiddenAddress(address: string): boolean {
+  return isIP(plain(address)) === 0 || check(neverAllowed, address)
+}
+
+/** True for an address of this machine: loopback, or one of its network interfaces. */
+export function isOwnAddress(address: string): boolean {
+  if (check(loopback, address)) return true
+  const wanted = plain(address).toLowerCase()
+  return Object.values(networkInterfaces()).some((list) => list?.some((entry) => entry.address.toLowerCase() === wanted))
+}
+
+const DEFAULT_PORTS: Record<string, number> = { "http:": 80, "https:": 443 }
+const portOf = (url: URL) => Number(url.port) || DEFAULT_PORTS[url.protocol]
+
+/**
+ * The places this server answers: its own port on this machine, and the public addresses it is
+ * known by (the admin backend URL, `MEDUSA_BACKEND_URL`, and `AUTOMATIONS_SELF_URLS`, a comma list of URLs).
+ */
+function selfEndpoints(container?: { resolve(key: string): any }): { ports: Set<number>; urls: URL[] } {
+  const ports = new Set<number>([Number(process.env.PORT) || 9000])
+  const urls: URL[] = []
+  const add = (value: unknown) => {
+    if (typeof value !== "string" || !value.trim()) return
+    try { urls.push(new URL(value.trim())) } catch { /* not a URL */ }
   }
-  return internalAddresses.check(address, family === 6 ? "ipv6" : "ipv4")
+  add(process.env.MEDUSA_BACKEND_URL)
+  for (const value of (process.env.AUTOMATIONS_SELF_URLS ?? "").split(",")) add(value)
+  try { add(container?.resolve("configModule")?.admin?.backendUrl) } catch { /* no config module here */ }
+  return { ports, urls }
 }
 
 /**
- * Rejects URLs that point at the server's own network. The hostname is
- * resolved here and again by `fetch`, so a DNS record that changes between
- * the two lookups can still get through; run the server with an egress
- * firewall if automations are edited by people you do not fully trust.
+ * Lets an automation call other services, on this machine and in its network, but not this server
+ * itself (its admin and store APIs would then answer with the server's own power), and never a
+ * metadata endpoint. The hostname is resolved here and again by `fetch`, so a DNS record that
+ * changes between the two lookups can still get through; run the server with an egress firewall
+ * if automations are edited by people you do not fully trust.
  */
-async function assertPublicUrl(url: URL): Promise<void> {
+async function assertAllowedUrl(url: URL, container?: { resolve(key: string): any }): Promise<void> {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new MedusaError(
       MedusaError.Types.INVALID_DATA,
@@ -61,17 +93,27 @@ async function assertPublicUrl(url: URL): Promise<void> {
     )
   }
 
+  const port = portOf(url)
+  const self = selfEndpoints(container)
+  const refuseSelf = () => {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `http_request: ${url.host} is this server; automations cannot call it`)
+  }
+  // a name this server is known by is refused without asking DNS about it
+  if (self.urls.some((own) => own.hostname.toLowerCase() === url.hostname.toLowerCase() && portOf(own) === port)) refuseSelf()
+
   const hostname = url.hostname.replace(/^\[|\]$/g, "")
   const addresses = isIP(hostname)
     ? [hostname]
     : (await lookup(hostname, { all: true })).map((entry) => entry.address)
 
-  if (!addresses.length || addresses.some(isInternalAddress)) {
+  if (!addresses.length || addresses.some(isForbiddenAddress)) {
     throw new MedusaError(
       MedusaError.Types.NOT_ALLOWED,
       `http_request: requests to ${url.hostname} are not allowed`
     )
   }
+
+  if (self.ports.has(port) && addresses.some(isOwnAddress)) refuseSelf()
 }
 
 async function readBody(response: Response): Promise<string> {
@@ -110,7 +152,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
     type: "object",
     required: ["url"],
     properties: {
-      url: { type: "string", description: "http or https; addresses inside your network are refused." },
+      url: { type: "string", description: "http or https. Other services on this machine or network can be called; this server itself and cloud metadata addresses cannot." },
       method: { enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], description: "Defaults to GET." },
       credential: { type: "string", "x-credential": true, description: "The name of a stored credential (Automations > More > Credentials). Its login is added to the request, and it is only sent to the hosts the credential allows." },
       headers: { type: "object", additionalProperties: { type: "string" } },
@@ -124,7 +166,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
       fail_on_error_status: { type: "boolean", description: "Fail the node on a non-2xx response. Defaults to true." },
     },
   },
-  execute: async ({ parameters, signal, credentials }) => {
+  execute: async ({ parameters, signal, credentials, container }) => {
     if (!parameters.url || typeof parameters.url !== "string") {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
@@ -160,7 +202,7 @@ export const httpRequestNode: NodeDefinition<HttpRequestParameters> = {
       for (const [key, value] of Object.entries(auth.query)) url.searchParams.set(key, value)
     }
 
-    await assertPublicUrl(url)
+    await assertAllowedUrl(url, container)
 
     const method = (parameters.method ?? "GET").toUpperCase()
     const headers = new Headers(parameters.headers ?? {})
