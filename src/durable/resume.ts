@@ -10,8 +10,8 @@ import { ensureVersionCompiled } from "./registry"
 import { seal, unseal } from "./execution-data"
 
 type WaitingRun = { id: string; wait_step_id?: string | null }
-export type ResumeResult = { output?: unknown; branch?: string }
-type ResumeCommand = { token: string; stepId: string; output?: unknown; branch: string; skipped?: boolean }
+export type ResumeResult = { output?: unknown; branch?: string; error?: string; displayOutput?: unknown }
+type ResumeCommand = { token: string; stepId: string; output?: unknown; branch: string; skipped?: boolean; error?: string }
 export type WaitCheckpoint = { stepId: string; input: unknown }
 
 /** Old waits without a checkpoint can only continue if their log was lossless. */
@@ -47,16 +47,17 @@ export async function resumeWaitingRun(
     const resolved = typeof result === "function" ? result(input) : result
     const display = typeof result === "function" ? result(waiting.input) : result
     const output = "output" in resolved ? resolved.output : input
-    const command: ResumeCommand = { token: randomUUID(), stepId: current.wait_step_id, output, branch: resolved.branch ?? "main" }
+    const command: ResumeCommand = { token: randomUUID(), stepId: current.wait_step_id, output, branch: resolved.branch ?? "main", ...(resolved.error ? { error: resolved.error } : {}) }
     return {
       value: true,
       patch: {
         status: "running", waiting_until: null, reminder_at: null,
+        ...(resolved.error ? { error: resolved.error } : { result_data: seal(container, { output }) }),
         resume_command: seal(container, command), resume_retry_at: new Date(),
         node_runs: { items: items.map((item) => {
           if (item !== waiting) return item
           const { pending, ...rest } = item
-          return { ...rest, status: "success", output: forLog("output" in display ? display.output : waiting.input), branch: command.branch, finished_at: new Date().toISOString() }
+          return { ...rest, status: resolved.error ? "failed" : "success", ...(resolved.error ? { error: resolved.error } : {}), output: forLog("displayOutput" in display ? display.displayOutput : "output" in display ? display.output : waiting.input), branch: command.branch, finished_at: new Date().toISOString() }
         }) },
       },
     }
@@ -77,7 +78,7 @@ export async function deliverResumeCommand(container: MedusaContainer, runId: st
   const encoded = claimed.resume_command
   try {
     const command = unseal<ResumeCommand>(container, encoded)
-    const workflowId = await ensureVersionCompiled(service, claimed.automation_id, claimed.version)
+    const workflowId = await ensureVersionCompiled(service, claimed.automation_id, claimed.version, claimed.scope_id)
     const engine = container.resolve(Modules.WORKFLOW_ENGINE)
     // Medusa rejects a second setStepSuccess call. Inspect persisted engine state
     // to acknowledge a decision whose first delivery succeeded before a crash.
@@ -99,8 +100,15 @@ export async function deliverResumeCommand(container: MedusaContainer, runId: st
       }
     }
     const step = Object.values(flow?.steps ?? {}).find((entry: any) => entry.definition?.action === command.stepId) as any
-    const alreadyAccepted = step?.invoke.status === TransactionStepStatus.OK
-    if (!alreadyAccepted) await engine.setStepSuccess({
+    const alreadyAccepted = command.error
+      ? step?.invoke.status === TransactionStepStatus.PERMANENT_FAILURE
+      : step?.invoke.status === TransactionStepStatus.OK
+    if (!alreadyAccepted && command.error) await engine.setStepFailure({
+      idempotencyKey: { action: "invoke", transactionId: runId, stepId: command.stepId, workflowId },
+      stepResponse: new Error(command.error),
+      options: { throwOnError: false, forcePermanentFailure: true },
+    })
+    if (!alreadyAccepted && !command.error) await engine.setStepSuccess({
       idempotencyKey: { action: "invoke", transactionId: runId, stepId: command.stepId, workflowId },
       stepResponse: new StepResponse({ skipped: command.skipped ?? false, output: command.output, branch: command.branch }),
       options: { throwOnError: false },

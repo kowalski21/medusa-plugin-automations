@@ -1,3 +1,4 @@
+import { PUBLIC_RUN_FIELDS } from "../../../../public-run"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -50,6 +51,6 @@ export const POST = async (
     resumeFromRunId: failed.id,
   })
 
-  const run = await service.retrieveAutomationRun(result.run_id)
+  const run = await service.retrieveAutomationRun(result.run_id, { select: [...PUBLIC_RUN_FIELDS] })
   res.status(201).json({ run })
 }

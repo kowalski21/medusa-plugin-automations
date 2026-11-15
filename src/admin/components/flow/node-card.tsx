@@ -68,7 +68,7 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
-  if (["if", "switch", "stop", "loop", "merge"].includes(type)) return "logic"
+  if (["if", "switch", "stop", "loop", "loop_end", "merge"].includes(type)) return "logic"
   if (["set", "json", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
@@ -97,7 +97,7 @@ const iconFor = (type: string): ReactNode => {
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
-  if (type === "loop") return <ArrowPath />
+  if (type === "loop" || type === "loop_end") return <ArrowPath />
   if (type === "merge") return <SquaresPlus />
   if (type === "filter") return <Funnel />
   if (type === "sort") return <BarsArrowDown />

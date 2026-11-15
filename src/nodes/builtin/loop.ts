@@ -15,9 +15,8 @@ export const loopNode: NodeDefinition<LoopParameters> = {
   type: "loop",
   label: "Loop over items",
   description:
-    "Runs the nodes after its loop output once for each item of a list. Connect the last of them back to this node; when the list is done it continues from the done output with the list of results.",
+    "Runs the nodes after its loop output once for each item of a list. In simple mode connect the last node back here. In durable mode finish the body with Loop end. The done output carries the ordered results.",
   outputs: ["loop", "done"],
-  simpleOnly: true,
   stateful: true,
   deferred: ["items"],
   parameters: {

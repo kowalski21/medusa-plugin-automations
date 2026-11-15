@@ -397,7 +397,8 @@ retries this node starts the other automation again.
 | `limit` | `count`, `skip`, `from` (`start`/`end`), `items` | the first or last `count` items after skipping `skip` |
 | `aggregate` | `group_by` (path), `operations` (`[{ op, field, as }]`, op is `count`, `sum`, `avg`, `min`, `max`, `first`, `last`, `list` or `unique`), `items` | one object, or without `group_by` the object of the whole list; with `group_by` a list of `{ key, ...operations }`. Without operations it counts. `sum` and `avg` ignore values that are not numbers |
 | `split_out` | `field` (path to a list inside the input), `include` (paths of the parent to copy onto every item) | the list, so the next node can work on the items |
-| `loop` | `items`, `batch_size` (1-1000, default 1) | outputs `loop` (the current item or batch) and `done` (the list of what the loop body made). Simple mode only, see Loops |
+| `loop` | `items`, `batch_size` (1-1000, default 1) | outputs `loop` (the current item or batch) and `done` (the list of what the loop body made). Return wires in simple mode; an explicit Loop end in durable mode. See Loops |
+| `loop_end` | none | finishes one durable loop iteration with its input as the result |
 | `merge` | `mode` (`append`, `merge_objects`, `by_position`, `by_field`), `field`, `join` (`inner`, `left`, `outer`) | waits for every node that connects to it, then combines what they delivered. See Merge |
 | `send_email` | `to` (address, comma list or array), `template`, `data`, `subject`/`html`/`text`, `from`, `channel` (default `email`) | the input with `notification_id` added; sends through Medusa's notification module, one notification per address. It needs a notification provider for the channel in `medusa-config` and fails with a message that says so if there is none. A durable retry sends again |
 | `respond_to_webhook` | `status` (200-599, default 200), `body` (default: the input), `headers` | `{ status, headers, body }`; see Answering a webhook |
@@ -427,7 +428,7 @@ with a clear message when what they get is not a list. At most 100,000 items
 pass through one node. `filter` and `sort` evaluate their expression once per
 item with `$item` and `$index` (plus the usual `$json`, `$('Node')`).
 
-**Loops** (`loop`, simple mode only). Connect the loop body to the `loop`
+**Simple-mode loops** (`loop`). Connect the loop body to the `loop`
 output and connect the last node of the body back to the Loop node. Each pass
 gives the body one item (or `batch_size` items as a list). When the list is
 used up the node continues through `done` with the list of the outputs the body
@@ -439,11 +440,13 @@ made, in order. Notes:
   (`AUTOMATIONS_MAX_NODE_EXECUTIONS`), which also ends a loop that cannot end.
 - A run that contains a loop or a merge cannot be retried from the failed
   node, because they keep state. Run it again instead.
-- Durable mode forbids cycles. For a repeated section there, put it in a
-  second automation and use `run_automation` with **Run once for each item**
+- Durable mode uses an explicit **Loop end** boundary on the same canvas; see
+  [Durable loops on the canvas](#durable-loops-on-the-canvas). You can also put a
+  repeated section in a second automation and use `run_automation` with **Run once for each item**
   (`for_each` and `items`, at most 1000 items, `concurrency` 1-5): it runs the
   other automation per item, stops at the first failure and gives the list of
-  the results. A durable parent that retries the node restarts every item.
+  the results. A durable parent retry reuses the child runs already reserved
+  for its items.
 
 **Merge** (`merge`). The node waits for what every connected node delivered, in
 the order of the connections, then runs once with:
@@ -743,6 +746,52 @@ How it differs from `simple`:
   saves a new immutable version (`automation_version`); new runs use it and
   runs in flight finish on their own version.
 
+### Durable loops on the canvas
+
+A durable **Loop over items** runs a bounded body sequentially. Draw:
+
+```text
+Trigger → Loop over items ── loop → Body nodes → Loop end
+                         └─ done → Continue with ordered results
+```
+
+Set `items` to a list expression such as `={{ $json.orders }}`. The default batch
+size is 1; a larger `batch_size` passes an array to each body execution. The
+`done` output contains one result per item or batch, in input order. An empty
+list completes with `[]` and creates no body runs.
+
+Every body path must reach exactly one **Loop end**. Connect all outputs of a
+conditional node, including approval rejection and timeout outputs. Use Merge
+when several sources join. Connections cannot enter or escape the body midway.
+Simple-mode loops retain their existing return-wire syntax; Loop end is durable
+mode only. Nested durable loops and conditional repetition are reserved for a
+later release.
+
+The parent parks while each item runs as an isolated child execution, with its
+own node retries, waits, approvals and log. The item list and graph version are
+frozen when the loop starts, so edits affect new parent runs. Inside the body,
+`$json` is the current item or batch, `$('Trigger').json` is that same input, and
+`$loop.index`, `$loop.total`, `$loop.parent_run_id`, and `$loop.node_id` describe
+the iteration. Indexes start at zero; total counts batches when batching is used.
+Expressions referring to nodes outside the body should instead pass the needed
+values in each item.
+
+Configure retries and timeouts on body nodes. If a body run exhausts its retries,
+the parent fails and no further item starts. Completed iterations are retained;
+the body's normal Medusa compensation behavior applies within a failing child.
+Canceling the parent cancels the active child and stops scheduling new items.
+A crashed process resumes from persisted controller and child-run records, using
+stable identities to avoid repeating completed iterations. Worker recovery checks
+run every 10 seconds; child completion also persists a notification for its
+controller. The parent does not poll or occupy a worker while parked.
+
+The run log shows completed/total iterations and expandable links to every child
+run, including its approval and retry history. Child logs link back to the parent.
+Complete results are encrypted separately from redacted/truncated display logs.
+Loops allow up to 1,000 items, with a 10 MB limit for item data and collected results.
+The migration `Migration20261118090000` adds the controller table and private
+execution fields; apply application migrations before running this version.
+
 ### Running more than one process
 
 The workflow engine hands retries and resumed steps to whichever worker is
@@ -796,7 +845,7 @@ rather than automatically resending a possibly delivered email.
 
 ## Not built yet
 
-- Graph cycles (loops) in durable mode
+- Nested and conditional durable loops; parallel durable loop iterations
 - Pruning of old durable versions
 - In the flow editor: testing unsaved changes (a test run uses the saved
   version), cancelling a running test, and editing nested fields in the

@@ -8,7 +8,9 @@ import {
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaWorkflow } from "@medusajs/framework/workflows-sdk"
 import { WorkflowManager } from "@medusajs/framework/orchestration"
-import { seal } from "./execution-data"
+import { loopScopes } from "../runner/loop-scopes"
+import { parkLoop } from "./loops"
+import { seal, unseal } from "./execution-data"
 import { CredentialSession } from "../credentials"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
@@ -58,8 +60,8 @@ type CompensationData = {
   automation: { id: string; name: string }
 }
 
-export const durableWorkflowName = (automationId: string, version: number) =>
-  `${DURABLE_WORKFLOW_PREFIX}${automationId}-v${version}`
+export const durableWorkflowName = (automationId: string, version: number, scopeId?: string | null) =>
+  `${DURABLE_WORKFLOW_PREFIX}${automationId}-v${version}${scopeId ? `-loop-${scopeId}` : ""}`
 
 export const durableStepName = (workflowName: string, nodeId: string) =>
   `${workflowName}--${nodeId}`
@@ -160,8 +162,9 @@ async function failRun(
   message: string | null,
   container: MedusaContainer
 ) {
-  const changed = await service.mutateRun(runId, (run) => {
+  const changed = await service.mutateRun(runId, async (run, context) => {
     if (["success", "failed", "canceled"].includes(run.status)) return { value: false }
+    if (run.loop_id) await service.updateAutomationLoops({ id: run.loop_id, next_check_at: new Date() }, context)
     return { value: true, patch: {
       status: "failed", error: message ?? run.error ?? "The run failed and was rolled back",
       waiting_until: null, wait_step_id: null, wait_checkpoint: null, reminder_at: null, finished_at: new Date(),
@@ -189,7 +192,7 @@ function buildNodeStep(
       maxRetries,
       retryInterval: options.retry_interval,
       timeout: options.timeout_seconds,
-      async: Boolean(definition.suspend),
+      async: Boolean(definition.suspend) || node.type === "loop",
     },
     async (data: StepData, { container, attempt }) => {
       const service: AutomationModuleService =
@@ -197,7 +200,8 @@ function buildNodeStep(
       const { run, ups } = data
 
       // a canceled run does not start anything more
-      if ((await service.retrieveAutomationRun(run.run_id)).status === "canceled") {
+      const storedRun = await service.retrieveAutomationRun(run.run_id)
+      if (storedRun.status === "canceled") {
         return new StepResponse<DurableStepOutput, CompensationData>({ skipped: true })
       }
 
@@ -247,6 +251,7 @@ function buildNodeStep(
       }
 
       try {
+        if (storedRun.redaction_data) session.restoreSecrets(unseal<{ values: string[] }>(container, storedRun.redaction_data).values)
         const context = buildExpressionContext({
           trigger: run.trigger,
           automation,
@@ -279,6 +284,12 @@ function buildNodeStep(
           durable: { run_id: run.run_id, node_id: node.id, attempt: attempt ?? 1 },
         }
 
+        if (node.type === "loop") {
+          const parked = await parkLoop(container, run.run_id, node, stepName, args, session.redact(base))
+          if (!parked) return new StepResponse<DurableStepOutput, CompensationData>({ skipped: true })
+          return
+        }
+
         if (definition.suspend) {
           const { resume_at, pending } = await definition.suspend(args)
           const parked = await recordNodeRun(
@@ -287,6 +298,7 @@ function buildNodeStep(
             session.redact({ ...base, status: "waiting", finished_at: startedAt, ...(pending ? { pending } : {}) }),
             { status: "waiting", waiting_until: resume_at, wait_step_id: stepName,
               wait_checkpoint: seal(container, { stepId: stepName, input }),
+              redaction_data: seal(container, { values: session.checkpointSecrets() }),
               reminder_at: pending?.remind_at ? new Date(pending.remind_at) : null }
           )
           if (!parked) return new StepResponse<DurableStepOutput, CompensationData>({ skipped: true })
@@ -304,7 +316,7 @@ function buildNodeStep(
           branch,
           ...(result.logs?.length ? { logs: result.logs } : {}),
           finished_at: new Date().toISOString(),
-        }))
+        }), { result_data: seal(container, { output: result.output }), redaction_data: seal(container, { values: session.checkpointSecrets() }) })
 
         return new StepResponse<DurableStepOutput, CompensationData>(
           { skipped: false, output: result.output, branch },
@@ -386,9 +398,10 @@ function buildNodeStep(
 export function compileDurableWorkflow(
   automationId: string,
   version: number,
-  graph: AutomationGraph
+  graph: AutomationGraph,
+  scopeId?: string
 ): string {
-  const name = durableWorkflowName(automationId, version)
+  const name = durableWorkflowName(automationId, version, scopeId)
 
   if (isDurableVersionRegistered(name)) {
     return name
@@ -402,6 +415,16 @@ export function compileDurableWorkflow(
     )
   }
 
+  const scopes = loopScopes(graph)
+  if (scopeId) {
+    const body = scopes.bodies.get(scopeId)
+    if (!body) throw new Error(`Loop body ${scopeId} does not exist in version ${version}`)
+    graph = body
+  } else {
+    for (const id of scopes.bodies.keys()) compileDurableWorkflow(automationId, version, graph, id)
+    graph = scopes.parent
+  }
+
   const order = orderedReachableNodes(graph)
   const reachableIds = new Set(order.map((node) => node.id))
   const steps = new Map(
@@ -413,13 +436,14 @@ export function compileDurableWorkflow(
     async (data: { run: DurableRunInput }, { container }) => {
       const service: AutomationModuleService =
         container.resolve(AUTOMATION_MODULE)
-      await service.mutateRun(data.run.run_id, (run) => ({
-        value: undefined,
-        ...(!["failed", "canceled"].includes(run.status) ? { patch: {
+      await service.mutateRun(data.run.run_id, async (run, context) => {
+        if (["failed", "canceled"].includes(run.status)) return { value: undefined }
+        if (run.loop_id) await service.updateAutomationLoops({ id: run.loop_id, next_check_at: new Date() }, context)
+        return { value: undefined, patch: {
           status: "success", error: null, waiting_until: null, reminder_at: null,
           wait_step_id: null, wait_checkpoint: null, finished_at: new Date(),
-        } } : {}),
-      }))
+        } }
+      })
       return new StepResponse({ run_id: data.run.run_id })
     }
   )

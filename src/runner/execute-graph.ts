@@ -37,6 +37,7 @@ export type ExecuteGraphInput = {
 export type ExecuteGraphResult = {
   status: "success" | "failed" | "canceled"
   node_runs: NodeRun[]
+  output?: unknown
   error?: string
 }
 
@@ -104,6 +105,7 @@ export async function executeGraph({
 
   const start = graph.nodes.find((node) => node.type === TRIGGER_NODE_TYPE)!
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
+  let finalOutput: unknown
   const outputsByName: Record<string, unknown> = Object.create(null)
   const now = new Date()
 
@@ -176,6 +178,7 @@ export async function executeGraph({
     try {
       if (node.pinned && trigger.type === "manual" && node.type !== TRIGGER_NODE_TYPE) {
         // a pinned node is not run: its sample stands in for the result
+        finalOutput = node.pinned.output
         outputsByName[node.name] = node.pinned.output
         nodeRuns.push({
           node_id: node.id,
@@ -230,6 +233,7 @@ export async function executeGraph({
       })
 
       const branch = result.branch ?? "main"
+      finalOutput = result.output
       outputsByName[node.name] = result.output
 
       nodeRuns.push({
@@ -281,7 +285,7 @@ export async function executeGraph({
     }
   }
 
-  return { status: "success", node_runs: nodeRuns }
+  return { status: "success", node_runs: nodeRuns, output: finalOutput }
   }
 }
 

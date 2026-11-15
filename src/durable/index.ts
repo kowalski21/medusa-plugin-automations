@@ -6,3 +6,5 @@ export * from "./sync"
 export * from "./activate"
 export * from "./cancel"
 export * from "./reminders"
+
+export * from "./loops"

@@ -5,6 +5,7 @@ import { httpRequestNode } from "./builtin/http-request"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
+import { loopEndNode } from "./builtin/loop-end"
 import { loopNode } from "./builtin/loop"
 import { mergeNode } from "./builtin/merge"
 import { metadataNode } from "./builtin/metadata"
@@ -40,6 +41,7 @@ registerNode(limitNode)
 registerNode(aggregateNode)
 registerNode(splitOutNode)
 registerNode(loopNode)
+registerNode(loopEndNode)
 registerNode(mergeNode)
 registerNode(sendEmailNode)
 registerNode(respondToWebhookNode)

@@ -2,6 +2,7 @@ import { Context } from "@medusajs/framework/types"
 import { InjectTransactionManager, MedusaContext, MedusaError, MedusaService } from "@medusajs/framework/utils"
 import Automation from "./models/automation"
 import AutomationCredential from "./models/automation-credential"
+import AutomationLoop from "./models/automation-loop"
 import AutomationRun from "./models/automation-run"
 import AutomationVersion from "./models/automation-version"
 import AutomationWorkflowOverride from "./models/workflow-override"
@@ -16,6 +17,7 @@ class AutomationModuleService extends MedusaService({
   Automation,
   AutomationCredential,
   AutomationRun,
+  AutomationLoop,
   AutomationVersion,
   AutomationWorkflowOverride,
 }) {
@@ -23,15 +25,28 @@ class AutomationModuleService extends MedusaService({
   @InjectTransactionManager()
   async mutateRun<T>(
     id: string,
-    mutate: (run: any) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
+    mutate: (run: any, context: Context) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
     @MedusaContext() context: Context<any> = {}
   ): Promise<T> {
     const [run] = await context.transactionManager.execute(
       'select * from automation_run where id = ? and deleted_at is null for update', [id]
     )
     if (!run) throw new MedusaError(MedusaError.Types.NOT_FOUND, `Run ${id} not found`)
-    const { patch, value } = await mutate(run)
+    const { patch, value } = await mutate(run, context)
     if (patch) await this.updateAutomationRuns({ id, ...patch }, context)
+    return value
+  }
+
+  @InjectTransactionManager()
+  async mutateLoop<T>(
+    id: string,
+    mutate: (loop: any, context: Context) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
+    @MedusaContext() context: Context<any> = {}
+  ): Promise<T> {
+    const [loop] = await context.transactionManager.execute('select id, parent_run_id, node_id, step_id, batch_size, total, cursor, active_child_id, status, next_check_at from automation_loop where id = ? for update', [id])
+    if (!loop) throw new MedusaError(MedusaError.Types.NOT_FOUND, `Loop ${id} not found`)
+    const { patch, value } = await mutate(loop, context)
+    if (patch) await this.updateAutomationLoops({ id, ...patch }, context)
     return value
   }
 

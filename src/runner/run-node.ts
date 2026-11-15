@@ -40,6 +40,7 @@ export function buildExpressionContext(args: {
   return {
     $json: input,
     $trigger: trigger,
+    $loop: trigger.loop ?? null,
     $workflow: { id: automation.id, name: automation.name },
     $execution: { id: runId },
     $vars: automation.variables ?? {},

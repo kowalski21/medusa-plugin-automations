@@ -1,3 +1,4 @@
+import { PUBLIC_RUN_FIELDS } from "../../../public-run"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -12,7 +13,7 @@ export const GET = async (
   res: MedusaResponse
 ) => {
   const service: AutomationModuleService = req.scope.resolve(AUTOMATION_MODULE)
-  const run = await service.retrieveAutomationRun(req.params.runId)
+  const run = await service.retrieveAutomationRun(req.params.runId, { select: [...PUBLIC_RUN_FIELDS] })
 
   if (run.automation_id !== req.params.id) {
     throw new MedusaError(

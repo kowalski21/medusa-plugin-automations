@@ -31,6 +31,7 @@ export function previewExpression(expression: string, scope: Scope): Preview {
     const value = evaluateExpression(expression, {
       $json: scope.json.value,
       $trigger: scope.trigger.value,
+      $loop: scope.loop?.value ?? null,
       $workflow: { id: "", name: "" },
       $execution: { id: "" },
       $vars: scope.vars,

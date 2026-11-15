@@ -61,6 +61,7 @@ export type Scope = {
   /** The output of the node(s) before this one: what `$json` is. */
   json: Sample
   trigger: Sample
+  loop?: Sample
   vars: Record<string, unknown>
   /** What `$('Name').json` gives, by node name, for every other node. */
   nodes: Map<string, Sample>
@@ -85,6 +86,10 @@ function outputOf(
 
   const node = graph.nodes.find((n) => n.id === nodeId)
   if (!node) return NONE
+
+  if (node.type === "loop" && input.run?.trigger.loop?.node_id === node.id) {
+    return { value: input.run.trigger.data, source: "run" }
+  }
 
   if (node.type === "trigger") {
     return input.run ? { value: input.run.trigger.data, source: "run" } : NONE
@@ -160,6 +165,9 @@ export function buildScope(input: ScopeInput): Scope {
   return {
     json: upstream(input.graph, input.nodeId, input, latest, new Set([input.nodeId])),
     trigger: input.run ? { value: input.run.trigger, source: "run" } : { value: { type: "", data: {} }, source: "schema" },
+    loop: input.run?.trigger.loop
+      ? { value: input.run.trigger.loop, source: "run" }
+      : { value: { index: 0, total: 1, parent_run_id: "", node_id: "" }, source: "schema" },
     vars: input.variables ?? {},
     nodes,
   }
@@ -188,6 +196,7 @@ const OBJECT_METHODS = ["keys", "values", "entries", "isEmpty", "isNotEmpty", "h
 const TOP_LEVEL: Suggestion[] = [
   { label: "$json", detail: "output of the previous node", kind: "variable" },
   { label: "$trigger", detail: "what started the run", kind: "variable" },
+  { label: "$loop", detail: "current durable loop iteration", kind: "variable" },
   { label: "$vars", detail: "the automation's variables", kind: "variable" },
   { label: "$('", insert: "$('", detail: "output of any node, by name", kind: "node" },
   { label: "$now", detail: "current time, ISO", kind: "variable" },
@@ -215,6 +224,7 @@ const NAMESPACES: Record<string, string[]> = {
 const SAMPLE_OBJECTS: Record<string, (scope: Scope) => Sample> = {
   $json: (s) => s.json,
   $trigger: (s) => s.trigger,
+  $loop: (s) => s.loop ?? NONE,
   $vars: (s) => ({ value: s.vars, source: "run" }),
   $workflow: () => ({ value: { id: "", name: "" }, source: "schema" }),
   $execution: () => ({ value: { id: "" }, source: "schema" }),

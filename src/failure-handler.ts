@@ -15,7 +15,7 @@ export async function notifyRunFailed(container: MedusaContainer, runId: string)
   try {
     const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
     const run = await service.retrieveAutomationRun(runId)
-    if (run.status !== "failed") return
+    if (run.status !== "failed" || run.loop_id) return
 
     const automation = await service.retrieveAutomation(run.automation_id).catch(() => null)
     const handlerId = automation?.error_automation_id

@@ -1,3 +1,4 @@
+import { PUBLIC_RUN_FIELDS } from "../../public-run"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -15,7 +16,7 @@ export const GET = async (
 
   const [runs, count] = await service.listAndCountAutomationRuns(
     { automation_id: req.params.id },
-    { skip, take, order: { created_at: "DESC" } }
+    { select: [...PUBLIC_RUN_FIELDS], skip, take, order: { created_at: "DESC" } }
   )
 
   res.json({ runs, count, offset: skip, limit: take })

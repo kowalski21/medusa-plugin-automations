@@ -78,6 +78,8 @@ export type AutomationTrigger = {
   /** Set when `type` is `automation`. */
   parent?: AutomationTriggerParent
   /** Set when this run retries a failed one from the node that failed. */
+  /** Isolated durable iteration context; index is zero based. */
+  loop?: { parent_run_id: string; node_id: string; index: number; total: number }
   retry_of?: string
 }
 
@@ -106,6 +108,7 @@ export type NodeRun = {
     reminder_error?: string
   }
   /** Text the node printed (the `log` node), shown in the run log. */
+  loop?: { id: string; total: number; completed: number; active_child_id?: string | null }
   logs?: string[]
   error?: string
   started_at: string

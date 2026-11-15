@@ -230,7 +230,7 @@ medusaIntegrationTestRunner({
 
         const durable = await api.post("/admin/automations", { name: "D", execution_mode: "durable", graph: loopGraph }, adminHeaders).catch((e) => e.response)
         expect(durable.status).toBe(400)
-        expect(JSON.stringify(durable.data)).toMatch(/needs execution_mode simple/)
+        expect(JSON.stringify(durable.data)).toMatch(/Loop end/)
       })
     })
   },

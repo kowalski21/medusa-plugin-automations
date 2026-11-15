@@ -1,3 +1,4 @@
+import { PUBLIC_RUN_FIELDS } from "../../public-run"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -21,7 +22,7 @@ export const POST = async (
     trigger: { type: "manual", data: req.validatedBody.data ?? {} },
   })
 
-  const run = await service.retrieveAutomationRun(result.run_id)
+  const run = await service.retrieveAutomationRun(result.run_id, { select: [...PUBLIC_RUN_FIELDS] })
 
   res.json({ run })
 }

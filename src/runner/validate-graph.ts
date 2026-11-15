@@ -2,6 +2,7 @@ import { validateWorkflowParameters } from "../discovery/catalog"
 import { validateAgainstSchema } from "../discovery/validate-input"
 import { getNode } from "../nodes"
 import { workflowIdOf } from "../nodes/builtin/workflow-node"
+import { loopScopes } from "./loop-scopes"
 import { outputsOf } from "../nodes/outputs"
 import { AutomationExecutionMode, AutomationGraph } from "../types"
 
@@ -122,6 +123,10 @@ export function validateGraph(
       )
     }
 
+    if (node.type === "loop" && mode === "durable" && node.options && Object.keys(node.options).length) {
+      errors.push(`Loop "${node.name}": configure retries and timeouts on its body nodes instead`)
+    }
+
     if (node.options) {
       if (mode !== "durable") {
         errors.push(`Node "${node.name}" has options, which need execution_mode durable`)
@@ -175,7 +180,7 @@ export function validateGraph(
     }
     for (const node of graph.nodes) {
       const sources = new Set(graph.connections.filter((c) => c.target === node.id).map((c) => c.source))
-      if (sources.size > 1 && !getNode(node.type)?.joins && !(mode === "simple" && getNode(node.type)?.simpleOnly)) {
+      if (sources.size > 1 && !getNode(node.type)?.joins && !(mode === "simple" && (getNode(node.type)?.simpleOnly || node.type === "loop"))) {
         errors.push(`Node "${node.name}" has multiple incoming sources; connect them through a Merge node first`)
       }
     }
@@ -200,6 +205,8 @@ export function validateGraph(
       }
     }
   }
+
+  if (mode === "durable") errors.push(...loopScopes(graph).errors)
 
   if (mode === "durable" && hasCycle(graph)) {
     errors.push("A durable automation cannot contain a cycle")

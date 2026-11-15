@@ -103,8 +103,8 @@ describe("loop over items", () => {
     expect(seen).toEqual([1, 2, 3])
   })
 
-  it("is for simple mode only, and a run that uses it cannot be retried from the middle", async () => {
-    expect(validateGraph(graph, { mode: "durable" }).join()).toMatch(/needs execution_mode simple/)
+  it("requires Loop end in durable mode, and simple runs cannot be retried from the middle", async () => {
+    expect(validateGraph(graph, { mode: "durable" }).join()).toMatch(/Loop end/)
     expect(validateGraph(graph, { mode: "simple" })).toEqual([])
     const failed = await run({ ...graph, nodes: graph.nodes.map((n) => (n.id === "c" ? { id: "c", name: "Each", type: "test_boom_on", parameters: { on: "b" } } : n)) }, { orders: ["a", "b"] })
     const retried = await run(graph, { orders: ["a"] }, { resume: failed.node_runs })

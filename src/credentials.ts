@@ -223,6 +223,10 @@ export class CredentialSession {
     return out
   }
 
+  /** Private encrypted checkpoints carry redactions into isolated durable steps. */
+  checkpointSecrets(): string[] { return [...this.secrets] }
+  restoreSecrets(values: string[]): void { for (const value of values) this.secrets.add(value) }
+
   /** Replaces every secret handed out so far, wherever it appears in the value. Returns a copy. */
   redact = <T>(value: T): T => {
     if (!this.secrets.size) return value

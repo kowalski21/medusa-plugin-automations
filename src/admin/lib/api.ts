@@ -35,6 +35,7 @@ export type Automation = {
 }
 
 export type AutomationRun = {
+  automation_id: string
   id: string
   status: AutomationRunStatus
   error: string | null
@@ -58,7 +59,7 @@ export type NodeTypeInfo = {
   /** Outputs named by the node's settings (a switch has one per case). */
   outputs_from: OutputsFrom | null
   durable_only: boolean
-  /** Needs execution_mode simple (loops keep state between executions). */
+  /** Needs the simple interpreter. */
   simple_only?: boolean
   /** JSON Schema of the node's settings, when it has one. */
   parameters: JsonSchema | null
@@ -553,3 +554,12 @@ export const useDeleteCredential = () => {
     onSuccess: () => client.invalidateQueries({ queryKey: ["automation-credentials"] }),
   })
 }
+
+export type LoopIteration = { id: string; iteration: number; status: AutomationRunStatus; error: string | null }
+export const useLoopIterations = (automationId: string, runId: string, loopId: string, enabled: boolean, active: boolean) =>
+  useQuery({
+    queryKey: ["automation-loop-iterations", runId, loopId],
+    enabled,
+    refetchInterval: active ? 2000 : false,
+    queryFn: () => sdk.client.fetch<{ iterations: LoopIteration[] }>(`/admin/automations/${automationId}/runs/${runId}/loops/${loopId}/iterations`),
+  })

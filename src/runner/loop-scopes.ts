@@ -1,0 +1,85 @@
+import { getNode } from "../nodes/registry"
+import { outputsOf } from "../nodes/outputs"
+import type { AutomationGraph } from "../types"
+
+/** A durable loop has an explicit terminal boundary, and its body becomes a child workflow. */
+export function loopScopes(graph: AutomationGraph): {
+  parent: AutomationGraph
+  bodies: Map<string, AutomationGraph>
+  errors: string[]
+} {
+  const errors: string[] = []
+  const bodies = new Map<string, AutomationGraph>()
+  const owned = new Map<string, string>()
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+  const trigger = graph.nodes.find((node) => node.type === "trigger")
+  for (const loop of graph.nodes.filter((node) => node.type === "loop")) {
+    const entries = graph.connections.filter((wire) => wire.source === loop.id && wire.output === "loop")
+    const body = new Set<string>()
+    const queue = entries.map((wire) => wire.target)
+    while (queue.length) {
+      const id = queue.pop()!
+      if (body.has(id)) continue
+      const node = byId.get(id)
+      if (!node) continue
+      body.add(id)
+      if (node.type === "loop") {
+        errors.push(`Loop "${loop.name}": nested loops and return wires are not supported in durable mode; finish the body with Loop end`)
+        continue
+      }
+      if (node.type !== "loop_end") queue.push(...graph.connections.filter((wire) => wire.source === id).map((wire) => wire.target))
+    }
+    const ends = [...body].filter((id) => byId.get(id)?.type === "loop_end")
+    if (!entries.length || ends.length !== 1) errors.push(`Loop "${loop.name}" needs a body connected to exactly one Loop end`)
+    for (const id of body) {
+      if (owned.has(id) && owned.get(id) !== loop.id) errors.push(`Node "${byId.get(id)!.name}" belongs to more than one loop body`)
+      owned.set(id, loop.id)
+      const node = byId.get(id)!
+      if (node.type === "loop_end") continue
+      const definition = getNode(node.type)
+      if (!definition) continue
+      const outputs = outputsOf(definition, node.parameters)
+      if (!outputs.length) errors.push(`Loop "${loop.name}": "${node.name}" must continue to Loop end`)
+      for (const output of outputs) {
+        if (!graph.connections.some((wire) => wire.source === id && (wire.output ?? "main") === output && body.has(wire.target))) {
+          errors.push(`Loop "${loop.name}": output "${output}" of "${node.name}" must reach Loop end`)
+        }
+      }
+    }
+    for (const wire of graph.connections) {
+      if (body.has(wire.target) && !body.has(wire.source) && !(wire.source === loop.id && wire.output === "loop")) {
+        errors.push(`Loop "${loop.name}": connections cannot enter its body from outside`)
+      }
+      if (body.has(wire.source) && !body.has(wire.target)) errors.push(`Loop "${loop.name}": connections cannot leave its body; use its done output`)
+    }
+    const reachesEnd = new Set(ends)
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const wire of graph.connections) {
+        if (body.has(wire.source) && reachesEnd.has(wire.target) && !reachesEnd.has(wire.source)) {
+          reachesEnd.add(wire.source)
+          changed = true
+        }
+      }
+    }
+    if ([...body].some((id) => !reachesEnd.has(id))) errors.push(`Every path in loop "${loop.name}" must reach Loop end`)
+    if (trigger) bodies.set(loop.id, {
+      nodes: [trigger, ...graph.nodes.filter((node) => body.has(node.id))],
+      connections: [
+        ...entries.map((wire) => ({ source: trigger.id, target: wire.target })),
+        ...graph.connections.filter((wire) => body.has(wire.source) && body.has(wire.target)),
+      ],
+    })
+  }
+  for (const node of graph.nodes) {
+    if (node.type === "loop_end" && !owned.has(node.id)) errors.push(`Loop end "${node.name}" must belong to a loop body`)
+  }
+  return {
+    errors, bodies,
+    parent: {
+      nodes: graph.nodes.filter((node) => !owned.has(node.id)),
+      connections: graph.connections.filter((wire) => !owned.has(wire.source) && !owned.has(wire.target)),
+    },
+  }
+}

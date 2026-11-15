@@ -134,3 +134,19 @@ describe("completionsAt", () => {
     expect(at('={{ "text')).toBeNull()
   })
 })
+
+
+it("uses an iteration's input and metadata when editing the first body node", () => {
+  const loopGraph: AutomationGraph = {
+    nodes: [{ id: "t", name: "Trigger", type: "trigger" }, { id: "l", name: "Loop", type: "loop" }, { id: "b", name: "Body", type: "set" }],
+    connections: [{ source: "t", target: "l" }, { source: "l", target: "b", output: "loop" }],
+  }
+  const scope = buildScope({ graph: loopGraph, nodeId: "b", workflowOutputs: new Map(), run: {
+    trigger: { type: "automation", data: { order: "o1" }, loop: { parent_run_id: "r", node_id: "l", index: 1, total: 3 } },
+    node_runs: { items: [] },
+  } })
+  expect(scope.json).toEqual({ value: { order: "o1" }, source: "run" })
+  expect(scope.loop?.value).toMatchObject({ index: 1, total: 3 })
+  const reference = "={{ $loop."
+  expect(labels(completionsAt(reference, reference.length, scope))).toEqual(expect.arrayContaining(["index", "total", "parent_run_id", "node_id"]))
+})

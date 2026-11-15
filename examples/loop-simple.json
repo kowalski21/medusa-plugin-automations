@@ -1,0 +1,125 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "Loop example — Simple order totals",
+  "description": "Manual simple loop over three sample orders. Calculates line totals of 30, 12, and 18, then returns 3 processed orders and a total of 60. The calculation node returns to the loop for the next order.",
+  "trigger_type": "manual",
+  "execution_mode": "simple",
+  "graph": {
+    "nodes": [
+      {
+        "id": "trigger",
+        "name": "Start",
+        "type": "trigger"
+      },
+      {
+        "id": "orders",
+        "name": "Sample orders",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "orders": [
+              {
+                "id": "demo-order-001",
+                "item": "Notebook",
+                "quantity": 2,
+                "unit_price": 15
+              },
+              {
+                "id": "demo-order-002",
+                "item": "Pen",
+                "quantity": 3,
+                "unit_price": 4
+              },
+              {
+                "id": "demo-order-003",
+                "item": "Mug",
+                "quantity": 1,
+                "unit_price": 18
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "loop",
+        "name": "For each order",
+        "type": "loop",
+        "parameters": {
+          "items": "={{ $json.orders }}"
+        }
+      },
+      {
+        "id": "calculate",
+        "name": "Calculate line total",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "order_id": "={{ $json.id }}",
+            "item": "={{ $json.item }}",
+            "quantity": "={{ $json.quantity }}",
+            "line_total": "={{ $json.quantity * $json.unit_price }}"
+          }
+        }
+      },
+      {
+        "id": "summary",
+        "name": "Order summary",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "processed_orders": "={{ $json.length }}",
+            "total": "={{ $json.map(order => order.line_total).sum() }}",
+            "orders": "={{ $json }}"
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "trigger",
+        "target": "orders"
+      },
+      {
+        "source": "orders",
+        "target": "loop"
+      },
+      {
+        "source": "loop",
+        "target": "calculate",
+        "output": "loop"
+      },
+      {
+        "source": "loop",
+        "target": "summary",
+        "output": "done"
+      },
+      {
+        "source": "calculate",
+        "target": "loop"
+      }
+    ]
+  },
+  "layout": {
+    "trigger": {
+      "x": 0,
+      "y": 0
+    },
+    "orders": {
+      "x": 260,
+      "y": 0
+    },
+    "loop": {
+      "x": 520,
+      "y": 0
+    },
+    "calculate": {
+      "x": 780,
+      "y": 200
+    },
+    "summary": {
+      "x": 780,
+      "y": -120
+    }
+  }
+}

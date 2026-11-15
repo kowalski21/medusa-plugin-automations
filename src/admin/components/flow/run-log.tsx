@@ -1,3 +1,7 @@
+import { useState } from "react"
+import { useLoopIterations } from "../../lib/api"
+import type { NodeRun } from "../../../types"
+import { Link } from "react-router-dom"
 import { StatusBadge, Text } from "@medusajs/ui"
 import type { AutomationRun } from "../../lib/api"
 import { duration } from "../../lib/run-status"
@@ -16,6 +20,27 @@ type Props = {
   run: AutomationRun
   selectedId: string | null
   onSelect: (nodeId: string) => void
+}
+
+function LoopProgress({ run, item }: { run: AutomationRun; item: NodeRun }) {
+  const [open, setOpen] = useState(false)
+  const progress = item.loop!
+  const { data, isPending, isError } = useLoopIterations(run.automation_id, run.id, progress.id, open, item.status === "waiting")
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)} style={{ padding: "4px 24px 8px 60px", fontSize: 12 }}>
+      <summary style={{ cursor: "pointer" }}>{progress.completed} of {progress.total} iterations complete</summary>
+      <div style={{ maxHeight: 160, overflowY: "auto", padding: "4px 0" }}>
+        {isPending && "Loading iterations…"}
+        {isError && "Could not load iteration history."}
+        {data?.iterations.map((iteration) => (
+          <div key={iteration.id}>
+            <Link className="text-ui-fg-interactive" to={`/automations/${run.automation_id}?run=${iteration.id}`}>Iteration {iteration.iteration + 1}</Link>
+            {` · ${iteration.status}`}{iteration.error ? ` · ${iteration.error}` : ""}
+          </div>
+        ))}
+      </div>
+    </details>
+  )
 }
 
 /** One line per node that ran, in the order they ran. */
@@ -41,6 +66,13 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
           </Text>
         )}
       </div>
+
+      {run.trigger?.loop && (
+        <Text size="small" style={{ padding: "0 24px 8px" }}>
+          Iteration {run.trigger.loop.index + 1} of {run.trigger.loop.total}{" · "}
+          <Link className="text-ui-fg-interactive" to={`/automations/${run.automation_id}?run=${run.trigger.loop.parent_run_id}`}>Parent run</Link>
+        </Text>
+      )}
 
       {run.error && (
         <div style={{ padding: "0 24px 8px" }}>
@@ -98,6 +130,7 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
                 {item.error ?? (item.logs?.length ? "logged ↓" : (item.branch && item.branch !== "main" ? `→ ${item.branch}  ` : "") + preview(item.output))}
               </span>
             </div>
+            {item.loop && <LoopProgress run={run} item={item} />}
             {item.logs?.length ? (
               <pre
                 style={{

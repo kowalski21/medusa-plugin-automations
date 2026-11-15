@@ -16,9 +16,10 @@ import {
 export async function ensureVersionCompiled(
   service: AutomationModuleService,
   automationId: string,
-  version: number
+  version: number,
+  scopeId?: string | null
 ): Promise<string> {
-  const name = durableWorkflowName(automationId, version)
+  const name = durableWorkflowName(automationId, version, scopeId)
 
   if (isDurableVersionRegistered(name)) {
     return name
@@ -39,7 +40,8 @@ export async function ensureVersionCompiled(
   return compileDurableWorkflow(
     automationId,
     version,
-    row.graph as unknown as AutomationGraph
+    row.graph as unknown as AutomationGraph,
+    scopeId ?? undefined
   )
 }
 

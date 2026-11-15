@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import AutomationModuleService from "../modules/automation/service"
 import { AUTOMATION_MODULE, AutomationRunStatus, AutomationTrigger } from "../types"
 import { runAutomationWorkflow } from "../workflows/run-automation"
+import { unseal } from "./execution-data"
 import { DurableRunInput } from "./compile"
 import { ensureVersionCompiled } from "./registry"
 
@@ -27,7 +28,13 @@ export async function startAutomationRun(args: {
   } else {
     await dispatchPreparedRun(container, run.id)
   }
-  const current = await service.retrieveAutomationRun(run.id)
+  let current = await service.retrieveAutomationRun(run.id)
+  // A recovery worker may claim a fresh command before this caller. Simple-mode
+  // callers still wait for the result, regardless of which dispatcher owns it.
+  while (!startOnly && current.execution_mode === "simple" && current.status === "running") {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    current = await service.retrieveAutomationRun(run.id)
+  }
   return { run_id: current.id, status: current.status as AutomationRunStatus, error: current.error ?? undefined }
 }
 
@@ -40,10 +47,10 @@ export async function dispatchPreparedRun(container: MedusaContainer, runId: str
   if (!run) return false
   try {
     if (run.execution_mode === "durable") {
-      const workflowId = await ensureVersionCompiled(service, run.automation_id, run.version)
+      const workflowId = await ensureVersionCompiled(service, run.automation_id, run.version, run.scope_id)
       const input: DurableRunInput = {
         run_id: run.id, automation_id: run.automation_id, version: run.version,
-        started_at: new Date(run.created_at).toISOString(), trigger: run.trigger,
+        started_at: new Date(run.created_at).toISOString(), trigger: run.input_data ? unseal<AutomationTrigger>(container, run.input_data) : run.trigger,
       }
       await container.resolve(Modules.WORKFLOW_ENGINE).run(workflowId, {
         input: input as any, transactionId: run.id, throwOnError: false,

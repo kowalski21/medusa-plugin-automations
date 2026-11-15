@@ -5,6 +5,7 @@ import {
   createWorkflow,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { seal } from "../durable/execution-data"
 import AutomationModuleService from "../modules/automation/service"
 import { notifyRunFailed } from "../failure-handler"
 import { executeGraph } from "../runner"
@@ -93,6 +94,7 @@ export const runAutomationStep = createStep(
       const status = current.status === "canceled" ? "canceled" : result.status
       return { value: status as RunAutomationOutput["status"], patch: {
         status, node_runs: { items: result.node_runs },
+        ...(status === "success" ? { result_data: seal(container, { output: result.output }) } : {}),
         error: status === "canceled" ? "Canceled" : result.error ?? null, finished_at: new Date(),
       } }
     })

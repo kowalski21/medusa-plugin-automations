@@ -1,3 +1,4 @@
+import { unseal } from "../../durable/execution-data"
 import { MedusaError } from "@medusajs/framework/utils"
 import AutomationModuleService from "../../modules/automation/service"
 import { AUTOMATION_MODULE, AutomationTrigger, NodeRun } from "../../types"
@@ -139,7 +140,7 @@ export const runAutomationNode: NodeDefinition<RunAutomationParameters> = {
           `run_automation: "${child.name}" failed (run ${run.id}): ${run.error ?? "no error recorded"}`
         )
       }
-      return { run, result: resultOf((run.node_runs as { items?: NodeRun[] } | null)?.items) }
+      return { run, result: run.result_data ? unseal<{ output: unknown }>(container, run.result_data).output : resultOf((run.node_runs as { items?: NodeRun[] } | null)?.items) }
     }
 
     if (parameters.for_each) {

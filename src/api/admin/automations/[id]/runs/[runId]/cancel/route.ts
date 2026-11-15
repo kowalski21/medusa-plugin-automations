@@ -1,3 +1,4 @@
+import { PUBLIC_RUN_FIELDS } from "../../../../public-run"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -25,5 +26,5 @@ export const POST = async (
   if (!result.canceled) {
     throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `This run is already ${result.status}, so it cannot be stopped`)
   }
-  res.json({ run: await service.retrieveAutomationRun(run.id) })
+  res.json({ run: await service.retrieveAutomationRun(run.id, { select: [...PUBLIC_RUN_FIELDS] }) })
 }
