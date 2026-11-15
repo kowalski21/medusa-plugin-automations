@@ -43,6 +43,7 @@ export type ExecuteGraphResult = {
 
 /** Loops count: every pass through the body adds its nodes. Raise it for long lists with `AUTOMATIONS_MAX_NODE_EXECUTIONS`. */
 const DEFAULT_MAX_NODE_EXECUTIONS = Number(process.env.AUTOMATIONS_MAX_NODE_EXECUTIONS) || 1000
+const MAX_LOOP_BUDGET = 100_000
 
 type Queued = {
   node: AutomationNode
@@ -63,12 +64,15 @@ export async function executeGraph({
   automation,
   runId,
   container,
-  maxNodeExecutions = DEFAULT_MAX_NODE_EXECUTIONS,
+  maxNodeExecutions: explicitMax,
   expressionLimits,
   resume,
   isCanceled,
 }: ExecuteGraphInput): Promise<ExecuteGraphResult> {
   const nodeRuns: NodeRun[] = []
+  // A caller that sets no limit gets the default, raised by what each loop is about to repeat (up to a ceiling).
+  let maxNodeExecutions = explicitMax ?? DEFAULT_MAX_NODE_EXECUTIONS
+  const loopCeiling = Math.max(maxNodeExecutions, MAX_LOOP_BUDGET)
   // the credentials this run uses; what they hold is kept out of the log
   const session = new CredentialSession(container)
   const redact = session.redact
@@ -168,7 +172,7 @@ export async function executeGraph({
       return {
         status: "failed",
         node_runs: nodeRuns,
-        error: `Stopped after ${maxNodeExecutions} node executions; the graph probably loops`,
+        error: `Stopped after ${maxNodeExecutions} node executions; the graph probably loops. A long loop can raise the limit with AUTOMATIONS_MAX_NODE_EXECUTIONS`,
       }
     }
 
@@ -217,6 +221,7 @@ export async function executeGraph({
         expressionLimits
       )
       if (!states.has(node.id)) states.set(node.id, {})
+      const startsLoop = node.type === "loop" && !states.get(node.id)!.active
 
       const result = await definition.execute({
         parameters,
@@ -231,6 +236,11 @@ export async function executeGraph({
         credentials: session,
         ...(inputs ? { inputs } : {}),
       })
+
+      if (startsLoop && explicitMax === undefined) {
+        const count = (states.get(node.id)!.items as unknown[] | undefined)?.length ?? 0
+        maxNodeExecutions = Math.min(loopCeiling, maxNodeExecutions + count * (loopBodySize(graph, node.id) + 1))
+      }
 
       const branch = result.branch ?? "main"
       finalOutput = result.output
@@ -335,4 +345,17 @@ function replayRun(
     return "The recorded run does not match its graph, so it cannot be resumed. Run it again from the start"
   }
   return replayed
+}
+
+/** How many nodes one pass of a simple loop can run: everything reachable from its loop output before it returns. */
+function loopBodySize(graph: AutomationGraph, loopId: string): number {
+  const seen = new Set<string>()
+  const queue = graph.connections.filter((c) => c.source === loopId && c.output === "loop").map((c) => c.target)
+  while (queue.length) {
+    const id = queue.pop()!
+    if (id === loopId || seen.has(id)) continue
+    seen.add(id)
+    queue.push(...graph.connections.filter((c) => c.source === id).map((c) => c.target))
+  }
+  return seen.size
 }

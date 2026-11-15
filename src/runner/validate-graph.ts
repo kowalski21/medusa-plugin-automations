@@ -207,10 +207,49 @@ export function validateGraph(
   }
 
   if (mode === "durable") errors.push(...loopScopes(graph).errors)
+  if (mode === "simple") errors.push(...simpleLoopProblems(graph))
 
   if (mode === "durable" && hasCycle(graph)) {
     errors.push("A durable automation cannot contain a cycle")
   }
 
+  return errors
+}
+
+/**
+ * A simple loop body returns to the loop by a wire. Every node of the body must be able to get back,
+ * and only one node may return: two returns would count one pass twice and skip items.
+ */
+function simpleLoopProblems(graph: AutomationGraph): string[] {
+  const errors: string[] = []
+  for (const loop of graph.nodes.filter((node) => node.type === "loop")) {
+    const body = new Set<string>()
+    const queue = graph.connections.filter((c) => c.source === loop.id && c.output === "loop").map((c) => c.target)
+    while (queue.length) {
+      const id = queue.pop()!
+      if (id === loop.id || body.has(id)) continue
+      body.add(id)
+      queue.push(...graph.connections.filter((c) => c.source === id).map((c) => c.target))
+    }
+    if (!body.size) continue
+    const returning = new Set(graph.connections.filter((c) => c.target === loop.id && body.has(c.source)).map((c) => c.source))
+    if (returning.size > 1) {
+      errors.push(`Loop "${loop.name}": only one node can connect back to it; join the body paths with Merge first`)
+    }
+    const back = new Set(returning)
+    for (let changed = true; changed; ) {
+      changed = false
+      for (const c of graph.connections) {
+        if (body.has(c.source) && back.has(c.target) && !back.has(c.source)) {
+          back.add(c.source)
+          changed = true
+        }
+      }
+    }
+    const lost = graph.nodes.filter((node) => body.has(node.id) && !back.has(node.id))
+    if (lost.length) {
+      errors.push(`Loop "${loop.name}": ${lost.map((n) => `"${n.name}"`).join(", ")} cannot lead back to the loop, so the run would stop there without reaching done`)
+    }
+  }
   return errors
 }

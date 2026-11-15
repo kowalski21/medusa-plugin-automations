@@ -17,6 +17,16 @@ describe("durable loop scopes", () => {
     expect(scopes.bodies.get("l")!.nodes.map((n) => n.id)).toEqual(["t", "b", "e"])
     expect(scopes.bodies.get("l")!.connections).toEqual([{ source: "t", target: "b" }, { source: "b", target: "e" }])
   })
+  it("rejects body expressions that read nodes outside the body", () => {
+    const withRef = (value: string): AutomationGraph => ({
+      ...graph,
+      nodes: graph.nodes.map((n) => (n.id === "b" ? { ...n, parameters: { value } } : n)),
+    })
+    expect(loopScopes(withRef("={{ $('After').json.x }}")).errors.join()).toMatch(/outside the loop body/)
+    expect(loopScopes(withRef('={{ $("After").json.x }}')).errors.join()).toMatch(/outside the loop body/)
+    expect(loopScopes(withRef("={{ $('Trigger').json.x }}")).errors).toEqual([])
+    expect(loopScopes(withRef("={{ $('Body').json.x }}")).errors).toEqual([])
+  })
   it("requires an explicit end and rejects orphan ends", () => {
     expect(loopScopes({ ...graph, nodes: graph.nodes.filter((n) => n.id !== "e") }).errors.join()).toMatch(/exactly one Loop end/)
     expect(loopScopes({ ...graph, connections: graph.connections.filter((c) => c.target !== "e") }).errors.join()).toMatch(/must belong/)

@@ -81,6 +81,11 @@ describe("loop over items", () => {
     expect(result.error).toMatch(/Stopped after 20/)
   })
 
+  it("raises the default execution limit for a long loop", async () => {
+    const result = await run(graph, { orders: Array.from({ length: 1500 }, (_, i) => i) })
+    expect(result.status).toBe("success")
+  })
+
   it("explains when what it is given is not a list, and can run twice in one run (nested)", async () => {
     expect((await run(graph, { orders: 5 })).error).toMatch(/needs a list/)
     const nested: AutomationGraph = {
@@ -109,6 +114,29 @@ describe("loop over items", () => {
     const failed = await run({ ...graph, nodes: graph.nodes.map((n) => (n.id === "c" ? { id: "c", name: "Each", type: "test_boom_on", parameters: { on: "b" } } : n)) }, { orders: ["a", "b"] })
     const retried = await run(graph, { orders: ["a"] }, { resume: failed.node_runs })
     expect(retried.error).toMatch(/cannot be retried from the failed node/)
+  })
+})
+
+describe("simple loop wiring", () => {
+  const base = (extra: AutomationGraph["connections"], nodes: AutomationGraph["nodes"] = []): AutomationGraph => ({
+    nodes: [t, { id: "l", name: "Loop", type: "loop" }, { id: "c", name: "Each", type: "test_collect" }, ...nodes],
+    connections: [{ source: "t", target: "l" }, { source: "l", target: "c", output: "loop" }, ...extra],
+  })
+
+  it("rejects a body path that cannot get back to the loop", () => {
+    expect(validateGraph(base([]), { mode: "simple" }).join()).toMatch(/cannot lead back to the loop/)
+  })
+
+  it("rejects two nodes returning to the same loop", () => {
+    const graph = base(
+      [{ source: "c", target: "l" }, { source: "c", target: "e" }, { source: "e", target: "l" }],
+      [{ id: "e", name: "Extra", type: "test_collect" }]
+    )
+    expect(validateGraph(graph, { mode: "simple" }).join()).toMatch(/only one node can connect back/)
+  })
+
+  it("accepts a body that returns through one node", () => {
+    expect(validateGraph(base([{ source: "c", target: "l" }]), { mode: "simple" })).toEqual([])
   })
 })
 

@@ -159,3 +159,11 @@ export async function advanceDueLoops(container: MedusaContainer): Promise<numbe
   }
   return due.length
 }
+
+/** Advance a controller right after its child ends instead of waiting for the next job tick. The job stays the recovery path. */
+export function nudgeLoop(container: MedusaContainer, loopId: string | null | undefined): void {
+  if (!loopId) return
+  void advanceLoop(container, loopId).catch((error) =>
+    container.resolve("logger").error(`Loop ${loopId} could not advance: ${(error as Error).message}`)
+  )
+}

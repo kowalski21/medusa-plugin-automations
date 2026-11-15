@@ -434,10 +434,14 @@ gives the body one item (or `batch_size` items as a list). When the list is
 used up the node continues through `done` with the list of the outputs the body
 made, in order. Notes:
 
-- Every path of the body has to come back to the Loop node. A path that ends
-  without coming back ends the run without the `done` output.
+- Every node of the body has to be able to get back to the Loop node, and only
+  one node may connect back to it (join parallel paths with Merge first). Saving
+  is refused otherwise. A branch that is left unwired on a node that has another
+  way back is not detected: that path ends the run without the `done` output.
 - A run stops with a failure after 1000 node executions
   (`AUTOMATIONS_MAX_NODE_EXECUTIONS`), which also ends a loop that cannot end.
+  Each loop that starts raises this default by its items times the size of its
+  body, up to 100,000 executions. A limit passed explicitly is not raised.
 - A run that contains a loop or a merge cannot be retried from the failed
   node, because they keep state. Run it again instead.
 - Durable mode uses an explicit **Loop end** boundary on the same canvas; see
@@ -773,8 +777,10 @@ frozen when the loop starts, so edits affect new parent runs. Inside the body,
 `$json` is the current item or batch, `$('Trigger').json` is that same input, and
 `$loop.index`, `$loop.total`, `$loop.parent_run_id`, and `$loop.node_id` describe
 the iteration. Indexes start at zero; total counts batches when batching is used.
-Expressions referring to nodes outside the body should instead pass the needed
-values in each item.
+An expression in the body that reads `$('Name')` for a node outside the body
+(other than the trigger) is rejected when the automation is saved, because that
+node does not exist inside an iteration. Pass the needed values in each item
+instead, for example with a Set node before the loop.
 
 Configure retries and timeouts on body nodes. If a body run exhausts its retries,
 the parent fails and no further item starts. Completed iterations are retained;
@@ -783,7 +789,8 @@ Canceling the parent cancels the active child and stops scheduling new items.
 A crashed process resumes from persisted controller and child-run records, using
 stable identities to avoid repeating completed iterations. Worker recovery checks
 run every 10 seconds; child completion also persists a notification for its
-controller. The parent does not poll or occupy a worker while parked.
+controller and advances it immediately, so the next item starts without waiting
+for the next check. The parent does not poll or occupy a worker while parked.
 
 The run log shows completed/total iterations and expandable links to every child
 run, including its approval and retry history. Child logs link back to the parent.

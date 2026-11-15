@@ -9,7 +9,7 @@ import {
 import { MedusaWorkflow } from "@medusajs/framework/workflows-sdk"
 import { WorkflowManager } from "@medusajs/framework/orchestration"
 import { loopScopes } from "../runner/loop-scopes"
-import { parkLoop } from "./loops"
+import { nudgeLoop, parkLoop } from "./loops"
 import { seal, unseal } from "./execution-data"
 import { CredentialSession } from "../credentials"
 import { MedusaContainer } from "@medusajs/framework/types"
@@ -162,15 +162,20 @@ async function failRun(
   message: string | null,
   container: MedusaContainer
 ) {
+  let loopId: string | null = null
   const changed = await service.mutateRun(runId, async (run, context) => {
     if (["success", "failed", "canceled"].includes(run.status)) return { value: false }
     if (run.loop_id) await service.updateAutomationLoops({ id: run.loop_id, next_check_at: new Date() }, context)
+    loopId = run.loop_id ?? null
     return { value: true, patch: {
       status: "failed", error: message ?? run.error ?? "The run failed and was rolled back",
       waiting_until: null, wait_step_id: null, wait_checkpoint: null, reminder_at: null, finished_at: new Date(),
     } }
   })
-  if (changed) await notifyRunFailed(container, runId)
+  if (changed) {
+    nudgeLoop(container, loopId)
+    await notifyRunFailed(container, runId)
+  }
 }
 
 function buildNodeStep(
@@ -436,14 +441,17 @@ export function compileDurableWorkflow(
     async (data: { run: DurableRunInput }, { container }) => {
       const service: AutomationModuleService =
         container.resolve(AUTOMATION_MODULE)
+      let loopId: string | null = null
       await service.mutateRun(data.run.run_id, async (run, context) => {
         if (["failed", "canceled"].includes(run.status)) return { value: undefined }
         if (run.loop_id) await service.updateAutomationLoops({ id: run.loop_id, next_check_at: new Date() }, context)
+        loopId = run.loop_id ?? null
         return { value: undefined, patch: {
           status: "success", error: null, waiting_until: null, reminder_at: null,
           wait_step_id: null, wait_checkpoint: null, finished_at: new Date(),
         } }
       })
+      nudgeLoop(container, loopId)
       return new StepResponse({ run_id: data.run.run_id })
     }
   )

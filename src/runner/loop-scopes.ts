@@ -2,6 +2,16 @@ import { getNode } from "../nodes/registry"
 import { outputsOf } from "../nodes/outputs"
 import type { AutomationGraph } from "../types"
 
+const NODE_REFERENCE = /\$\(\s*(?:'([^']*)'|"([^"]*)")\s*\)/g
+
+/** Names used as `$('Name')` anywhere in a node's settings. */
+function referencedNames(parameters: unknown): string[] {
+  let text: string
+  try { text = JSON.stringify(parameters ?? {}) } catch { return [] }
+  // JSON escapes the double quotes of a double-quoted reference
+  return [...text.replace(/\\"/g, '"').matchAll(NODE_REFERENCE)].map((match) => match[1] ?? match[2])
+}
+
 /** A durable loop has an explicit terminal boundary, and its body becomes a child workflow. */
 export function loopScopes(graph: AutomationGraph): {
   parent: AutomationGraph
@@ -36,6 +46,12 @@ export function loopScopes(graph: AutomationGraph): {
       owned.set(id, loop.id)
       const node = byId.get(id)!
       if (node.type === "loop_end") continue
+      for (const name of new Set(referencedNames(node.parameters))) {
+        const target = graph.nodes.find((candidate) => candidate.name === name)
+        if (target && target.type !== "trigger" && !body.has(target.id)) {
+          errors.push(`Loop "${loop.name}": "${node.name}" reads $('${name}'), which is outside the loop body and does not exist inside an iteration; put the value in each item before the loop`)
+        }
+      }
       const definition = getNode(node.type)
       if (!definition) continue
       const outputs = outputsOf(definition, node.parameters)
