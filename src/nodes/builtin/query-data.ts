@@ -22,11 +22,16 @@ export const queryDataNode: NodeDefinition<QueryParameters> = {
     type: "object",
     required: ["entity"],
     properties: {
-      entity: { type: "string", description: "What to read, as Query names it: customer, order, product, ..." },
+      entity: {
+        type: "string",
+        description: "Choose a Query Graph entity loaded by this Medusa app.",
+        "x-query-entity": true,
+      },
       fields: {
         type: "array",
         items: { type: "string" },
         description: "Fields to return, such as id, email, items.*. Defaults to id.",
+        "x-query-fields": true,
       },
       filters: { type: "object", additionalProperties: {}, description: "For example { email: \"a@b.com\" }." },
       order: { type: "object", additionalProperties: { enum: ["ASC", "DESC"] }, description: "For example { created_at: \"DESC\" }." },

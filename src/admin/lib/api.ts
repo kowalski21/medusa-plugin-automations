@@ -66,6 +66,26 @@ export type NodeTypeInfo = {
 
 export type JsonSchema = Record<string, any>
 
+export type QueryEntity = { value: string; label: string; module: string }
+export type QueryEntityField = { value: string; type: string }
+
+/** Query Graph entities exposed by the modules loaded in this Medusa app. */
+export const useQueryEntities = () =>
+  useQuery({
+    queryKey: ["automation-query-entities"],
+    staleTime: 60_000,
+    queryFn: () => sdk.client.fetch<{ entities: QueryEntity[] }>("/admin/automation-query-entities"),
+  })
+
+/** Fields from the loaded Query Graph schema for a selected entity alias. */
+export const useQueryEntityFields = (entity?: string) =>
+  useQuery({
+    queryKey: ["automation-query-entities", entity],
+    enabled: Boolean(entity),
+    staleTime: 60_000,
+    queryFn: () => sdk.client.fetch<{ fields: QueryEntityField[] }>("/admin/automation-query-entities", { query: { entity } }),
+  })
+
 export type WorkflowOverride = {
   label?: string | null
   description?: string | null

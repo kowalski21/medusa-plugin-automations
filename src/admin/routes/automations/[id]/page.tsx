@@ -343,11 +343,21 @@ const AutomationPage = () => {
   // from the list's "in progress" badge (?run=active): the newest run that has not finished
   const wantsActive = searchParams.get("run") === "active"
   const unfinished = runList.find((r) => r.status === "running" || r.status === "waiting")
+  const currentVersion = automation.data?.automation.version
+  const defaultRun = wantsActive ? unfinished : runList[0]
+  // A historical run should not hide a newer saved graph on initial page load.
+  // The user can still select that run explicitly to inspect its version.
+  const defaultToCurrentGraph =
+    !choice &&
+    !wantsActive &&
+    currentVersion != null &&
+    defaultRun?.version != null &&
+    defaultRun.version !== currentVersion
   const run =
-    choice === NO_RUN
+    choice === NO_RUN || defaultToCurrentGraph
       ? undefined
       : runList.find((r) => r.id === choice) ??
-        (choice ? undefined : (wantsActive ? unfinished : undefined) ?? runList[0])
+        (choice ? undefined : defaultRun)
 
   // Retry: continues a failed simple-mode run from the node that failed. Durable runs are rolled
   // back when they fail, so there is nothing to continue from.
@@ -379,7 +389,6 @@ const AutomationPage = () => {
     if (playing && step >= total) setPlay(null)
   }, [playing, step, total])
 
-  const currentVersion = automation.data?.automation.version
   const wantedVersion = draft
     ? undefined
     : viewVersion ?? (run?.version != null && run.version !== currentVersion ? run.version : undefined)
@@ -498,7 +507,14 @@ const AutomationPage = () => {
     save.mutate(
       { graph: changed ? draft : undefined, layout, metadata: { ...(a.metadata ?? {}), notes: draftNotes.map((n) => ({ ...n, x: Math.round(n.x), y: Math.round(n.y) })) } },
       {
-        onSuccess: stopEditing,
+        onSuccess: () => {
+          // A selected run may belong to the version before this save. Leave historical
+          // run/version views and show the graph that was just saved.
+          setChoice(NO_RUN)
+          setViewVersion(null)
+          setPlay(null)
+          stopEditing()
+        },
         onError: (error) => setProblems(splitProblems((error as Error).message, draft)),
       }
     )

@@ -22,6 +22,7 @@ export function MoreMenu() {
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
           <DropdownMenu.Item onClick={() => navigate("/automations/catalog")}>Workflow catalog</DropdownMenu.Item>
+          <DropdownMenu.Item onClick={() => navigate("/automations/nodes")}>Node guide</DropdownMenu.Item>
           <DropdownMenu.Item onClick={() => navigate("/automations/credentials")}>Credentials</DropdownMenu.Item>
           <DropdownMenu.Item onClick={() => setTemplates(true)}>Templates…</DropdownMenu.Item>
           <DropdownMenu.Item onClick={importer.pick}>Import from file…</DropdownMenu.Item>
