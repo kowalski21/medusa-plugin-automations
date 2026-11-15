@@ -908,12 +908,94 @@ npm run dev         # rebuild on change and push to apps that ran plugin:add
 npm run db:generate # needs DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD, DB_NAME
 ```
 
-### Trying it in a Medusa app
+### Running the plugin locally
 
-Medusa's yalc workflow, no tarballs: `npx medusa plugin:publish` once here,
-`npx medusa plugin:add medusa-plugin-automations` in the app, then keep
-`npm run dev` running here while the app runs. Run `npm install --save-dev yalc`
-here first if `plugin:publish` says it cannot find `yalc`.
+You develop the plugin in this directory and run it inside a Medusa app. Medusa's
+yalc workflow links the two, so a rebuild here shows up in the app without
+publishing to npm.
+
+**What you need:** Node 22 or newer, Postgres, and Redis (event triggers and durable
+runs use the Redis modules). The app must use the same `@medusajs/*` version as this
+plugin's peer dependencies (`2.22.6` at the time of writing); a mismatch gives
+duplicate copies of the framework and odd failures.
+
+**1. Set up the plugin** (once, in this directory)
+
+```bash
+npm install
+npm install --save-dev yalc   # only if the next step says it cannot find yalc
+npx medusa plugin:publish     # builds the plugin and puts it in the local yalc store
+```
+
+**2. Add it to a Medusa app** (once, in the app's directory)
+
+```bash
+npx medusa plugin:add medusa-plugin-automations
+```
+
+Then register it in the app's `medusa-config.ts`, as in [Install](#install): the
+plugin entry plus the Redis event bus and workflow engine modules. A minimal `.env`
+for the app:
+
+```bash
+DATABASE_URL=postgres://user:password@localhost:5432/my-app
+REDIS_URL=redis://localhost:6379
+STORE_CORS=http://localhost:8000
+ADMIN_CORS=http://localhost:5173,http://localhost:9000
+AUTH_CORS=http://localhost:5173,http://localhost:9000
+JWT_SECRET=supersecret
+COOKIE_SECRET=supersecret
+```
+
+Create the plugin's tables and an admin user, once:
+
+```bash
+npx medusa db:migrate
+npx medusa user -e admin@example.com -p supersecret
+```
+
+**3. Run both** (two terminals)
+
+```bash
+# in this directory: rebuilds on every change and pushes it to the app
+npm run dev
+
+# in the app
+npx medusa develop
+```
+
+Open the admin at <http://localhost:9000/app> and look for **Automations** in the
+sidebar.
+
+**While you work**
+
+- Changes to the admin (`src/admin`) are picked up by the app's dev server. If a
+  republished build looks stale, exclude the plugin's admin entry from Vite's
+  dependency prebundle in the app's `medusa-config.ts`:
+
+  ```ts
+  admin: {
+    vite: () => ({ optimizeDeps: { exclude: ["medusa-plugin-automations/admin"] } }),
+  },
+  ```
+
+- Changes to server code (nodes, routes, the runner) need the app to load the new
+  build. If a change does not appear, restart `medusa develop`.
+- After changing a data model in `src/modules/automation/models`, generate a
+  migration here and apply it in the app:
+
+  ```bash
+  DB_HOST=localhost DB_PORT=5432 DB_USERNAME=user DB_PASSWORD=password DB_NAME=my-app npm run db:generate
+  # then, in the app
+  npx medusa db:migrate
+  ```
+
+- Run `npm test` (unit tests) and `npm run typecheck` before committing. The
+  integration tests need their own Postgres and Redis; see below.
+
+**Trying a node of your own.** Register it from the app, for example at the top of
+`medusa-config.ts` or in a loader, with `registerNode` from
+`medusa-plugin-automations/nodes`; see [Custom nodes](#custom-nodes).
 
 If the plugin gains a dependency after the app added it (for example
 `@xyflow/react` for the admin), npm may keep the old lockfile entry and not
