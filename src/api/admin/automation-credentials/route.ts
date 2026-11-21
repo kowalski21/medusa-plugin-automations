@@ -7,7 +7,7 @@ import AutomationModuleService from "../../../modules/automation/service"
 import { AUTOMATION_MODULE } from "../../../types"
 import { NAME_PATTERN, checkHosts, checkValues, encryptValues, encryptionReady } from "../../../credentials"
 import { AdminCreateCredentialType } from "../automations/validators"
-import { cleanHosts, usageOf, viewOf } from "./helpers"
+import { cleanHosts, credentialUsers, usageOf, viewOf } from "./helpers"
 
 /** The stored credentials, without their secrets, and which automations use each. */
 export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
@@ -15,7 +15,7 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
   const rows = await service.listAutomationCredentials({}, { order: { name: "ASC" }, take: 1000 })
   const usage = await usageOf(service)
   res.json({
-    credentials: rows.map((row) => viewOf(row, usage.get(row.name) ?? [])),
+    credentials: rows.map((row) => viewOf(row, credentialUsers(usage, row))),
     encryption_ready: encryptionReady(),
   })
 }

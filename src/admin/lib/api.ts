@@ -1,3 +1,4 @@
+import type { CredentialType } from "../../credential-definitions"
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import type {
   AutomationExecutionMode,
@@ -516,7 +517,7 @@ export const useDecideApproval = () => {
   })
 }
 
-export type CredentialType = "bearer" | "basic" | "header" | "query" | "custom"
+export type { CredentialType } from "../../credential-definitions"
 
 export type CredentialRow = {
   id: string
@@ -543,9 +544,23 @@ export const useSaveCredential = () => {
   return useMutation({
     mutationFn: (v: { id?: string; body: Record<string, unknown> }) =>
       sdk.client.fetch<{ credential: CredentialRow }>(v.id ? `/admin/automation-credentials/${v.id}` : "/admin/automation-credentials", { method: "POST", body: v.body }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["automation-credentials"] }),
+    onSuccess: ({ credential }) => {
+      client.setQueryData<{ credentials: CredentialRow[]; encryption_ready: boolean }>(["automation-credentials"], (current) => current && ({
+        ...current,
+        credentials: [...current.credentials.filter((row) => row.id !== credential.id), credential].sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      return client.invalidateQueries({ queryKey: ["automation-credentials"] })
+    },
   })
 }
+
+export const useCheckCredential = () => useMutation({
+  mutationFn: ({ id, bucket }: { id: string; bucket?: string }) =>
+    sdk.client.fetch<{ connection: { ok: boolean; message: string } }>(`/admin/automation-credentials/${id}`, {
+      method: "POST",
+      body: { check_connection: { bucket } },
+    }),
+})
 
 export const useDeleteCredential = () => {
   const client = useQueryClient()

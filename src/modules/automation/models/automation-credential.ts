@@ -1,3 +1,4 @@
+import { CREDENTIAL_TYPES } from "../../../credential-definitions"
 import { model } from "@medusajs/framework/utils"
 
 /**
@@ -8,7 +9,7 @@ const AutomationCredential = model
   .define("automation_credential", {
     id: model.id({ prefix: "autocred" }).primaryKey(),
     name: model.text(),
-    type: model.enum(["bearer", "basic", "header", "query", "custom"]),
+    type: model.enum([...CREDENTIAL_TYPES]),
     description: model.text().nullable(),
     /** Host names the HTTP request node may send this credential to (`api.example.com`, `*.example.com`). Empty: any. */
     allowed_hosts: model.json().nullable(),

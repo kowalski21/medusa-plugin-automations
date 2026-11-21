@@ -2,28 +2,17 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:
 import { MedusaContainer } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
 import { AUTOMATION_MODULE } from "./types"
+import { credentialDefinition, credentialIdFromReference, type CredentialType } from "./credential-definitions"
 
 /**
- * Credentials keep secrets (API keys, passwords) out of the graph. A node refers to one by name
+ * Credentials keep secrets (API keys, passwords) out of the graph. A node refers to one by ID or name
  * (`credential` on the HTTP request node, `$credentials.Name.field` in an expression), so exports,
  * versions and run logs never contain the secret. The values are encrypted at rest and are never
  * sent back by the API.
  */
 
-export type CredentialType = "bearer" | "basic" | "header" | "query" | "custom"
-
-/** The fields each type has. `custom` has any names the user picks. */
-export const CREDENTIAL_FIELDS: Record<Exclude<CredentialType, "custom">, string[]> = {
-  bearer: ["token"],
-  basic: ["username", "password"],
-  header: ["name", "value"],
-  query: ["name", "value"],
-}
-
-export const CREDENTIAL_TYPES = ["bearer", "basic", "header", "query", "custom"] as const
-
-/** Fields of these types that are not secret and can be shown back (the name of the header, say). */
-export const PLAIN_FIELDS = new Set(["name", "username"])
+export { CREDENTIAL_TYPES } from "./credential-definitions"
+export type { CredentialType } from "./credential-definitions"
 
 export const MAX_CUSTOM_FIELDS = 20
 export const MAX_VALUE_LENGTH = 8_000
@@ -107,9 +96,29 @@ export function checkValues(type: CredentialType, values: Record<string, unknown
     return problems
   }
 
-  const allowed = CREDENTIAL_FIELDS[type]
-  for (const [key] of entries) if (!allowed.includes(key)) problems.push(`${key}: ${type} credentials have ${allowed.join(" and ")}`)
-  if (!partial) for (const field of allowed) if (!values[field]) problems.push(`${field}: is required`)
+  const fields = credentialDefinition(type).fields
+  for (const [key] of entries) {
+    const field = fields.find((entry) => entry.name === key)
+    if (!field) problems.push(`${key}: ${type} credentials have ${fields.map((entry) => entry.name).join(" and ")}`)
+    else if (field.boolean && !["true", "false"].includes(String(values[key]))) problems.push(`${key}: must be true or false`)
+  }
+  if (!partial) {
+    for (const field of fields) if (!field.optional && !values[field.name]) problems.push(`${field.name}: is required`)
+  }
+
+  if (type === "s3") {
+    if (values.endpoint) {
+      try {
+        const endpoint = new URL(String(values.endpoint))
+        if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+          problems.push("endpoint: use an http or https URL without credentials, query, or fragment")
+        }
+      } catch {
+        problems.push("endpoint: must be a valid URL")
+      }
+    }
+  }
+
   if ((type === "header" || type === "query") && typeof values.name === "string" && values.name && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(values.name)) {
     problems.push("name: is not a valid header or parameter name")
   }
@@ -200,7 +209,8 @@ export class CredentialSession {
     const hit = this.cache.get(name)
     if (hit) return hit
     const service: any = this.container.resolve(AUTOMATION_MODULE)
-    const [row] = await service.listAutomationCredentials({ name }, { take: 1 })
+    const id = credentialIdFromReference(name)
+    const [row] = await service.listAutomationCredentials(id === undefined ? { name } : { id }, { take: 1 })
     if (!row) throw new MedusaError(MedusaError.Types.NOT_FOUND, `Credential "${name}" does not exist. Add it under Automations > More > Credentials`)
     const credential: LoadedCredential = {
       id: row.id,

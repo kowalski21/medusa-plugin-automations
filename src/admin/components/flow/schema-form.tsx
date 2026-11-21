@@ -1,7 +1,9 @@
-import { Plus, XMark } from "@medusajs/icons"
+import { credentialDefinition, credentialIdFromReference, credentialReference } from "../../../credential-definitions"
+import { CredentialDrawer } from "../credential-drawer"
+import { PencilSquare, Plus, XMark } from "@medusajs/icons"
 import { Badge, Button, Input, Popover, Select, Switch, Text, Textarea } from "@medusajs/ui"
 import { createContext, useContext, useState } from "react"
-import { useCredentials, useQueryEntities, useQueryEntityFields, type JsonSchema } from "../../lib/api"
+import { useCredentials, useQueryEntities, useQueryEntityFields, type CredentialType, type JsonSchema } from "../../lib/api"
 import { ExpressionInput } from "./expression-input"
 import { SqlEditor } from "./sql-editor"
 import {
@@ -19,6 +21,7 @@ import {
 } from "../../lib/schema-form"
 
 type Change = (value: unknown) => void
+const CredentialBucketContext = createContext<string | undefined>(undefined)
 const QueryEntityContext = createContext<string | undefined>(undefined)
 
 type FieldProps = {
@@ -110,21 +113,56 @@ function JsonField({ value, onChange }: { value: unknown; onChange: Change }) {
   )
 }
 
-/** Picks one of the stored credentials by name. */
-function CredentialSelect({ value, onChange }: { value: string | undefined; onChange: (next: string | undefined) => void }) {
-  const { data } = useCredentials()
-  const names = (data?.credentials ?? []).map((c) => c.name)
-  const options = value && !names.includes(value) ? [...names, value] : names
+/** Selects a saved account, or opens the same editor used on the Credentials page. */
+function CredentialSelect({ value, onChange, credentialType }: {
+  value?: string
+  onChange: (next: string | undefined) => void
+  credentialType?: CredentialType
+}) {
+  const bucket = useContext(CredentialBucketContext)
+  const { data, isLoading } = useCredentials()
+  const [editing, setEditing] = useState<"new" | NonNullable<typeof data>["credentials"][number] | null>(null)
+  const accounts = (data?.credentials ?? []).filter((account) => !credentialType || account.type === credentialType)
+  const selected = accounts.find((account) => value === credentialReference(account.id) || value === account.name)
+  const missing = value && !selected
+  const create = "__create_credential__"
   return (
-    <Select size="small" value={value ?? NONE} onValueChange={(next) => onChange(next === NONE ? undefined : next)}>
-      <Select.Trigger><Select.Value placeholder={names.length ? "Choose a credential" : "No credentials yet"} /></Select.Trigger>
-      <Select.Content>
-        <Select.Item value={NONE}>—</Select.Item>
-        {options.map((name) => (
-          <Select.Item key={name} value={name}>{name}{names.includes(name) ? "" : " (missing)"}</Select.Item>
-        ))}
-      </Select.Content>
-    </Select>
+    <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+      <Select size="small" value={selected ? credentialReference(selected.id) : value ?? NONE} onValueChange={(next) => {
+        if (next === create) setEditing("new")
+        else onChange(next === NONE ? undefined : next)
+      }}>
+        <Select.Trigger aria-label="Credential"><Select.Value /></Select.Trigger>
+        <Select.Content>
+          <Select.Item value={NONE}>Choose a credential</Select.Item>
+          {accounts.map((account) => (
+            <Select.Item key={account.id} value={credentialReference(account.id)}>{account.name}</Select.Item>
+          ))}
+          {missing && (
+            <Select.Item value={value} disabled>
+              {isLoading ? "Loading credential…" : credentialIdFromReference(value) !== undefined ? "Credential unavailable · select an account" : `${value} · unavailable`}
+            </Select.Item>
+          )}
+          {data?.encryption_ready && (
+            <Select.Item value={create}>+ {credentialType ? `Create ${credentialDefinition(credentialType).label}` : "Create credential"}</Select.Item>
+          )}
+        </Select.Content>
+      </Select>
+      {selected && (
+        <Button size="small" variant="secondary" aria-label="Edit selected credential" onClick={() => setEditing(selected)}>
+          <PencilSquare />
+        </Button>
+      )}
+      {editing && (
+        <CredentialDrawer
+          row={editing === "new" ? undefined : editing}
+          initialType={credentialType}
+          bucket={bucket}
+          onClose={() => setEditing(null)}
+          onSaved={(account) => onChange(credentialReference(account.id))}
+        />
+      )}
+    </div>
   )
 }
 
@@ -252,7 +290,11 @@ export function Field({ schema, definitions, value, onChange, label, required, d
           </Row>
         ) : shape["x-credential"] ? (
           <Row fx={fx}>
-            <CredentialSelect value={typeof value === "string" ? value : undefined} onChange={onChange} />
+            <CredentialSelect
+              value={typeof value === "string" ? value : undefined}
+              onChange={onChange}
+              credentialType={typeof shape["x-credential-type"] === "string" ? shape["x-credential-type"] as CredentialType : undefined}
+            />
           </Row>
         ) : shape["x-sql"] ? (
           <Row fx={fx}>
@@ -643,9 +685,11 @@ export function SchemaForm({
   const root = resolve(schema, definitions)
   if (isObject(root.properties) && Object.keys(root.properties).length) {
     return (
-      <QueryEntityContext.Provider value={typeof value.entity === "string" ? value.entity : undefined}>
-        <ObjectFields schema={root} definitions={definitions} value={value} onChange={onChange as Change} depth={1} />
-      </QueryEntityContext.Provider>
+      <CredentialBucketContext.Provider value={typeof value.bucket === "string" && value.bucket.trim() && !isExpression(value.bucket) ? value.bucket.trim() : undefined}>
+        <QueryEntityContext.Provider value={typeof value.entity === "string" ? value.entity : undefined}>
+          <ObjectFields schema={root} definitions={definitions} value={value} onChange={onChange as Change} depth={1} />
+        </QueryEntityContext.Provider>
+      </CredentialBucketContext.Provider>
     )
   }
   return <JsonField value={value} onChange={(next) => onChange(isObject(next) ? next : {})} />

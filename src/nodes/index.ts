@@ -7,6 +7,7 @@ import { noOpNode } from "./builtin/no-op"
 import { postgresQueryNode } from "./builtin/postgres-query"
 import { postgresBackupNode } from "./builtin/postgres-backup"
 import { fileUploadNode } from "./builtin/file-upload"
+import { s3UploadNode } from "./builtin/s3-upload"
 import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
@@ -61,6 +62,7 @@ registerNode(codeNode)
 registerNode(postgresQueryNode)
 registerNode(postgresBackupNode)
 registerNode(fileUploadNode)
+registerNode(s3UploadNode)
 registerNode(removeDuplicatesNode)
 registerNode(compareDatasetsNode)
 registerNode(noOpNode)

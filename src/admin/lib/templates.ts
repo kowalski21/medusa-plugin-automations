@@ -240,6 +240,40 @@ export const TEMPLATES: Template[] = [
     },
   },
   {
+    id: "backup-postgres-to-s3",
+    title: "Back up PostgreSQL to S3-compatible storage",
+    summary: "Creates a PostgreSQL dump and streams it to S3, R2, MinIO, or another compatible service.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Back up PostgreSQL to S3-compatible storage",
+      description: "Creates a custom-format PostgreSQL backup and uploads it to an S3-compatible bucket.",
+      trigger_type: "manual",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          { id: "backup", name: "Back up database", type: "postgres_backup" },
+          {
+            id: "upload",
+            name: "Upload to S3",
+            type: "s3_upload",
+            parameters: {
+              credential: "S3 backup storage",
+              bucket: "medusa-backups",
+            },
+          },
+        ],
+        connections: [
+          { source: "trigger", target: "backup" },
+          { source: "backup", target: "upload" },
+        ],
+      },
+      layout: { trigger: at(0), backup: at(1), upload: at(2) },
+      notes: [note(1, step, 150, "Before activating: create an S3 account credential named “S3 backup storage” and enter its endpoint, region, access key, and secret key. Replace the bucket. Use region auto for Cloudflare R2. Runs in simple mode on one host.", "blue")],
+    },
+  },
+  {
     id: "follow-up-later",
     title: "Follow up a day later",
     summary: "Waits a day after an order, then runs a step. Durable, so the wait survives restarts.",

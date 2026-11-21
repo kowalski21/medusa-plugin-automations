@@ -1,3 +1,4 @@
+import { credentialIdFromReference } from "../../credential-definitions"
 import { Button, Drawer, Text, toast } from "@medusajs/ui"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useRef, useState } from "react"
@@ -16,9 +17,14 @@ function useCreateFromFile() {
         method: "POST",
         body: toCreateBody(file),
       }),
-    onSuccess: ({ automation }) => {
+    onSuccess: ({ automation }, file) => {
       queryClient.invalidateQueries({ queryKey: ["automations"] })
-      toast.success("Created. It is inactive until you activate it")
+      const hasCredentialIds = file.graph.nodes.some(({ parameters }) =>
+        typeof parameters?.credential === "string" && credentialIdFromReference(parameters.credential) !== undefined
+      )
+      toast.success(hasCredentialIds
+        ? "Created inactive. Review the credential selections before running."
+        : "Created. It is inactive until you activate it")
       navigate(`/automations/${automation.id}`)
     },
     onError: (error: Error) => toast.error(error.message),

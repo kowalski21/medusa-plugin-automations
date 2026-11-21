@@ -1,3 +1,4 @@
+import { CREDENTIAL_TYPES } from "../../../credential-definitions"
 import { z } from "@medusajs/framework/zod"
 
 const AutomationNode = z.object({
@@ -102,7 +103,7 @@ export const AdminBulkRuns = z.object({
   ids: z.array(z.string().min(1)).min(1).max(200),
 })
 
-const CredentialTypeEnum = z.enum(["bearer", "basic", "header", "query", "custom"])
+const CredentialTypeEnum = z.enum(CREDENTIAL_TYPES)
 
 export type AdminCreateCredentialType = z.infer<typeof AdminCreateCredential>
 export const AdminCreateCredential = z.object({
@@ -115,6 +116,7 @@ export const AdminCreateCredential = z.object({
 
 export type AdminUpdateCredentialType = z.infer<typeof AdminUpdateCredential>
 export const AdminUpdateCredential = z.object({
+  check_connection: z.object({ bucket: z.string().trim().min(1).max(255).regex(/^[a-zA-Z0-9._-]+$/).optional() }).optional(),
   name: z.string().min(1).max(64).optional(),
   description: z.string().max(500).nullish(),
   allowed_hosts: z.array(z.string()).max(50).nullish(),

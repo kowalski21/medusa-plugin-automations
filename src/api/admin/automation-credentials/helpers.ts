@@ -1,9 +1,8 @@
+import { credentialDefinition, credentialReference } from "../../../credential-definitions"
 import AutomationModuleService from "../../../modules/automation/service"
 import {
-  CREDENTIAL_FIELDS,
   CredentialType,
   CredentialValues,
-  PLAIN_FIELDS,
   credentialUsage,
   decryptValues,
 } from "../../../credentials"
@@ -29,13 +28,12 @@ export function viewOf(row: any, usedBy: { id: string; name: string }[]): Creden
   let unreadable: string | undefined
   try {
     const values = decryptValues(row.data)
-    const names = row.type === "custom" ? Object.keys(values) : CREDENTIAL_FIELDS[row.type as Exclude<CredentialType, "custom">]
-    fields = names
-      .filter((name) => values[name] !== undefined)
-      .map((name) => {
-        const plain = row.type !== "custom" && PLAIN_FIELDS.has(name)
-        return { name, secret: !plain, ...(plain ? { value: values[name] } : {}) }
-      })
+    const specs = row.type === "custom"
+      ? Object.keys(values).map((name) => ({ name, secret: true }))
+      : credentialDefinition(row.type).fields
+    fields = specs.filter(({ name }) => values[name] !== undefined).map(({ name, secret }) => ({
+      name, secret, ...(!secret ? { value: values[name] } : {}),
+    }))
   } catch (error) {
     unreadable = (error as Error).message
   }
@@ -62,3 +60,8 @@ export const cleanHosts = (hosts: unknown): string[] =>
   Array.isArray(hosts) ? [...new Set(hosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean))] : []
 
 export type { CredentialValues }
+
+export function credentialUsers(usage: Awaited<ReturnType<typeof usageOf>>, row: { id: string; name: string }) {
+  return [...new Map([...(usage.get(row.name) ?? []), ...(usage.get(credentialReference(row.id)) ?? [])]
+    .map((automation) => [automation.id, automation])).values()]
+}

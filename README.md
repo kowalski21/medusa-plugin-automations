@@ -180,6 +180,21 @@ path is host-local and cannot be passed safely between durable workers or separa
 database backup contains the whole database, so restrict who can edit or run this automation and who can read
 the destination file.
 
+### S3-compatible upload node
+
+The **S3-compatible upload** node streams an incoming PostgreSQL backup artifact to AWS S3 or a compatible
+service such as Cloudflare R2 or MinIO. It uses multipart uploads for large files. Set the bucket and, if
+needed, the object key; by default the incoming filename is used as the key, so uploading the same key replaces
+the existing object. After a successful upload, the local backup artifact is removed. Small inline UTF-8 or
+base64 content is also supported (up to 10 MB).
+
+Create an **S3 account** under *Automations → More → Credentials*. Enter its optional endpoint (blank for AWS
+S3), region, access key ID, secret access key, and path-style setting; select that saved account in the node.
+The optional `allowed_hosts` restriction on the credential applies to its endpoint. For Cloudflare R2 set the
+region to `auto`. Custom endpoints accept HTTP to support private MinIO installations; use HTTPS for endpoints
+across an untrusted network. This node is simple-mode only because backup artifacts are local to one host. The
+**Back up PostgreSQL to S3-compatible storage** template connects the backup and upload nodes.
+
 ### Duplicate, export, import and templates
 
 - **Duplicate** (on the automation page) creates an inactive copy named "… (copy)", keeping its failure handler.
@@ -607,9 +622,10 @@ both send it.
 
 ### Credentials
 
-Logins for other services are stored once, encrypted, and nodes refer to them by name. The
-automation, its versions, exports, templates and run logs hold the name, never the secret, and the
-API never returns a secret. Manage them under **Automations > More > Credentials**.
+Logins for other services are stored once and encrypted. Select, create, or edit an account from
+a node, or manage accounts under **Automations > More > Credentials**. New selections store the
+account ID. Existing name references still resolve. When importing into another instance, select
+a local account if the original ID is unavailable.
 
 You need an encryption key on the server: set `AUTOMATIONS_ENCRYPTION_KEY` (a long random string,
 such as `openssl rand -hex 32`); without it `JWT_SECRET` is used. Values are encrypted with
@@ -622,9 +638,10 @@ entered again. Run `medusa db:migrate` once to create the table.
 | Basic auth | `username`, `password` | `Authorization: Basic ...` |
 | Header | `name`, `value` | one header |
 | Query parameter | `name`, `value` | one URL parameter |
+| S3 account | endpoint, region, access keys, addressing options | S3 upload and connection checks |
 | Custom | your own fields | only through `$credentials` |
 
-- **HTTP request** has a `credential` setting: pick the name and its login is added to the request.
+- **HTTP request** has a `credential` setting: pick the account and its login is added to the request.
 - **Any node** can read the fields in an expression: `={{ $credentials.Stripe.token }}` or
   `={{ $credentials["My key"].value }}`. A node loads only the credentials its settings name.
 - **Sent only to these hosts.** Each credential can list hosts (`api.stripe.com`, `*.example.com`).
@@ -632,8 +649,8 @@ entered again. Run `medusa db:migrate` once to create the table.
   go anywhere, and the page says so.
 - **Redaction.** Every secret a run loaded is replaced by `[credential]` in the node input, output,
   logs and errors that are recorded for the run, so an API that echoes the token back does not leak it.
-- A credential that automations use cannot be renamed, and cannot be deleted without `force`. A node
-  whose credential is missing fails with a message saying where to add it.
+- A credential referenced by name cannot be renamed. A credential in use cannot be deleted without
+  `force`. If an account is unavailable, select a replacement in the node.
 
 What this does not do: anyone who can edit automations can use any credential (there are no
 per-credential permissions yet), and an expression such as `$credentials.X.token` in a URL or body
