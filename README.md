@@ -131,6 +131,55 @@ Notes:
   saved with the automation's metadata (`metadata.notes`) and are not part of the graph: runs, versions and
   validation never see them, and saving only notes does not create a new version.
 
+### Code node
+
+The **Code** node runs a JavaScript body in an isolated V8 runtime. It has two modes:
+
+- **Run once with all items**: `input` is the incoming value and `items` is an array (an incoming array as-is,
+  or a one-element array for a non-array input). Return the value for the next node.
+- **Run once for each item**: the code runs once per item, `input` is that item, and `items` is the full array.
+  The node outputs an array of the returned values.
+
+For example, to add a field to each incoming item:
+
+```js
+return { ...input, processed: true }
+```
+
+The code node has no access to Node.js APIs, the Medusa container, credentials, or the network. Each invocation
+has a 32 MB isolate heap, a one second execution limit, and 1 MB input and output limits. Code must return
+JSON-serialisable data; asynchronous code is not supported. Only give automation editing access to people you
+trust to write JavaScript.
+
+### PostgreSQL query node
+
+The **PostgreSQL query** node uses Medusa's existing Knex connection from the application container. Write SQL
+in `Query` and use `?` placeholders for values in the ordered `Bindings` array, for example:
+
+```sql
+select id, email from customer where email = ?
+```
+
+Set the binding to an expression such as `={{ $json.email }}`. The output is `{ rows, row_count, returned_rows,
+truncated, command }`; `max_rows` limits rows passed to later nodes (default 1,000, maximum 10,000), and
+`timeout_ms` cancels a query that exceeds its timeout (default 30 seconds, maximum 60 seconds). SQL runs with
+the permissions of the Medusa database connection, so automation authors should be trusted with those database
+permissions. Use bindings for values rather than concatenating them into the SQL text.
+
+### PostgreSQL backup and file upload nodes
+
+The **PostgreSQL backup** node runs `pg_dump` against the database URL configured in Medusa and creates a
+custom-format dump (`.dump`) in a private temporary directory on the application host. `pg_dump` must be
+installed and available on `PATH` (or set `pg_dump_path`). The node has configurable timeout and maximum
+artifact size limits. Its output includes `file_path`, `filename`, `mime_type` and `size_bytes`.
+
+Connect it to **Upload file** to stream that artifact through Medusa's configured File Module provider (Local,
+S3 or a custom provider). The upload node can also upload small inline `content` (UTF-8 or base64). Successful
+uploads of backup artifacts remove the local temporary file. Both nodes are simple-mode only: the temporary
+path is host-local and cannot be passed safely between durable workers or separate application servers. The
+database backup contains the whole database, so restrict who can edit or run this automation and who can read
+the destination file.
+
 ### Duplicate, export, import and templates
 
 - **Duplicate** (on the automation page) creates an inactive copy named "… (copy)", keeping its failure handler.

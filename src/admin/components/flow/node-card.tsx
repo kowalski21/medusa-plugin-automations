@@ -17,6 +17,7 @@ import {
   BarsArrowDown,
   ChatBubble,
   CheckCircle,
+  CircleStack,
   Envelope,
   Funnel,
   Layers3,
@@ -71,8 +72,8 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
-  if (["set", "json", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
-  if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook"].includes(type)) return "network"
+  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
+  if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"
 }
@@ -110,6 +111,10 @@ const iconFor = (type: string): ReactNode => {
   if (type === "respond_to_webhook") return <ChatBubble />
   if (type === "approval") return <CheckCircle />
   if (type === "http_request") return <GlobeEurope />
+  if (type === "code") return <CodeBranch />
+  if (type === "postgres_query") return <CircleStack />
+  if (type === "postgres_backup") return <CircleStack />
+  if (type === "file_upload") return <ArrowUpRightOnBox />
   if (type === "run_workflow" || type.startsWith("workflow:")) return <PlaySolid />
   return <Adjustments />
 }
@@ -123,6 +128,10 @@ export function describeNode(node: AutomationNode): string | null {
   const text = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value))
 
   switch (node.type) {
+    case "code":
+      return p.mode === "run_each" ? "run for each item" : "run once with all items"
+    case "postgres_query":
+      return p.query ? trim(text(p.query).split("\n")[0], 42) : "run SQL against PostgreSQL"
     case "if":
       return p.condition ? trim(text(p.condition).replace(/^=/, ""), 42) : null
     case "switch":

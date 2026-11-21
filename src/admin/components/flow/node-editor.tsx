@@ -174,6 +174,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
 
   const isRunAutomation = node.type === "run_automation"
   const isJsonNode = node.type === "json"
+  const isCodeNode = node.type === "code"
   const childId = isRunAutomation && typeof node.parameters?.automation_id === "string" ? (node.parameters.automation_id as string) : undefined
 
   let schema: JsonSchema | null = null
@@ -247,6 +248,31 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
 
           {isJsonNode ? (
             <JsonNodeSettings key={node.id} node={node} run={run} onChange={onChange} />
+          ) : isCodeNode ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <Label size="small" weight="plus">Mode</Label>
+              <select
+                aria-label="Code execution mode"
+                value={node.parameters?.mode === "run_each" ? "run_each" : "run_once"}
+                onChange={(e) => onChange({ parameters: { ...(node.parameters ?? {}), mode: e.target.value } })}
+                style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-base, #e4e4e7)", background: "var(--bg-field, #fff)", color: "inherit", fontSize: 13 }}
+              >
+                <option value="run_once">Run once with all items</option>
+                <option value="run_each">Run once for each item</option>
+              </select>
+              <Label size="small" weight="plus">JavaScript</Label>
+              <Textarea
+                aria-label="JavaScript code"
+                rows={14}
+                spellCheck={false}
+                value={typeof node.parameters?.code === "string" ? node.parameters.code : "return input;"}
+                onChange={(e) => onChange({ parameters: { ...(node.parameters ?? {}), code: e.target.value } })}
+                style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
+              />
+              <Text size="xsmall" className="text-ui-fg-muted">
+                Use <code>input</code> for the current value and <code>items</code> for the full input array. Return JSON-serialisable data. Runs in an isolated runtime with a 1 second limit.
+              </Text>
+            </div>
           ) : isRunWorkflow && mode === "form" ? (
             <>
               <WorkflowPicker

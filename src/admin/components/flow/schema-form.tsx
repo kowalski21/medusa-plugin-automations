@@ -3,6 +3,7 @@ import { Badge, Button, Input, Popover, Select, Switch, Text, Textarea } from "@
 import { createContext, useContext, useState } from "react"
 import { useCredentials, useQueryEntities, useQueryEntityFields, type JsonSchema } from "../../lib/api"
 import { ExpressionInput } from "./expression-input"
+import { SqlEditor } from "./sql-editor"
 import {
   describe,
   emptyValue,
@@ -252,6 +253,20 @@ export function Field({ schema, definitions, value, onChange, label, required, d
         ) : shape["x-credential"] ? (
           <Row fx={fx}>
             <CredentialSelect value={typeof value === "string" ? value : undefined} onChange={onChange} />
+          </Row>
+        ) : shape["x-sql"] ? (
+          <Row fx={fx}>
+            <SqlEditor value={typeof value === "string" ? value : ""} onChange={(text) => onChange(text === "" ? undefined : text)} />
+          </Row>
+        ) : shape["x-textarea"] ? (
+          <Row fx={fx}>
+            <Textarea
+              rows={8}
+              spellCheck={false}
+              value={typeof value === "string" ? value : ""}
+              onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+              style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}
+            />
           </Row>
         ) : (
           <Row fx={fx}>

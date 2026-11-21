@@ -141,6 +141,105 @@ export const TEMPLATES: Template[] = [
     },
   },
   {
+    id: "normalize-records-with-code",
+    title: "Normalize records with JavaScript",
+    summary: "Use the Code node to clean up a list of records, one item at a time.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Normalize records with JavaScript",
+      description: "Trims and lowercases email addresses in a list of records.",
+      trigger_type: "manual",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          {
+            id: "normalize",
+            name: "Normalize each record",
+            type: "code",
+            parameters: {
+              mode: "run_each",
+              code: `return {
+  ...input,
+  email: typeof input.email === "string"
+    ? input.email.trim().toLowerCase()
+    : input.email,
+}`,
+            },
+          },
+          { id: "log", name: "Review normalized records", type: "log", parameters: { label: "Normalized records" } },
+        ],
+        connections: [
+          { source: "trigger", target: "normalize" },
+          { source: "normalize", target: "log" },
+        ],
+      },
+      layout: { trigger: at(0), normalize: at(1), log: at(2) },
+      notes: [note(1, step, 150, 'Test with an array such as [{"name":"Ada","email":" ADA@EXAMPLE.COM "},{"name":"Lin","email":"lin@example.com"}]. The Code node returns records with trimmed, lowercase email addresses.')],
+    },
+  },
+  {
+    id: "query-postgres-with-bindings",
+    title: "Run a PostgreSQL query",
+    summary: "Run a parameterized SELECT against the app's existing PostgreSQL connection.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Run a PostgreSQL query",
+      description: "Demonstrates a parameterized PostgreSQL SELECT using values from the trigger.",
+      trigger_type: "manual",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          {
+            id: "select",
+            name: "Run SELECT",
+            type: "postgres_query",
+            parameters: {
+              query: "select lower(trim(?::text)) as email, ?::text as name",
+              bindings: ["={{ $json.email }}", "={{ $json.name }}"],
+            },
+          },
+          { id: "log", name: "Review query result", type: "log", parameters: { label: "PostgreSQL result" } },
+        ],
+        connections: [
+          { source: "trigger", target: "select" },
+          { source: "select", target: "log" },
+        ],
+      },
+      layout: { trigger: at(0), select: at(1), log: at(2) },
+      notes: [note(1, step, 150, 'Test with {"email":" OPS@EXAMPLE.COM ","name":"Ops"}. The SELECT uses bound values and returns ops@example.com. Change the query and bindings for your use case.')],
+    },
+  },
+  {
+    id: "backup-postgres-to-file-provider",
+    title: "Back up PostgreSQL to file storage",
+    summary: "Creates a PostgreSQL dump and uploads it through the configured Medusa File Module provider.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Back up PostgreSQL to file storage",
+      description: "Creates a custom-format PostgreSQL backup and uploads it to the configured file provider.",
+      trigger_type: "manual",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          { id: "backup", name: "Back up database", type: "postgres_backup" },
+          { id: "upload", name: "Upload backup", type: "file_upload" },
+        ],
+        connections: [
+          { source: "trigger", target: "backup" },
+          { source: "backup", target: "upload" },
+        ],
+      },
+      layout: { trigger: at(0), backup: at(1), upload: at(2) },
+      notes: [note(1, step, 150, "Before activating: install pg_dump on the Medusa host and configure a File Module provider. This uploads the full database, so protect access to the destination file. Runs in simple mode on one host.", "blue")],
+    },
+  },
+  {
     id: "follow-up-later",
     title: "Follow up a day later",
     summary: "Waits a day after an order, then runs a step. Durable, so the wait survives restarts.",

@@ -1,8 +1,12 @@
 import { aggregateNode, compareDatasetsNode, filterNode, limitNode, removeDuplicatesNode, sortNode, splitOutNode } from "./builtin/data"
 import { cryptoNode } from "./builtin/crypto"
 import { csvNode } from "./builtin/csv"
+import { codeNode } from "./builtin/code"
 import { dateTimeNode } from "./builtin/date-time"
 import { noOpNode } from "./builtin/no-op"
+import { postgresQueryNode } from "./builtin/postgres-query"
+import { postgresBackupNode } from "./builtin/postgres-backup"
+import { fileUploadNode } from "./builtin/file-upload"
 import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
@@ -53,6 +57,10 @@ registerNode(approvalNode)
 registerNode(dateTimeNode)
 registerNode(cryptoNode)
 registerNode(csvNode)
+registerNode(codeNode)
+registerNode(postgresQueryNode)
+registerNode(postgresBackupNode)
+registerNode(fileUploadNode)
 registerNode(removeDuplicatesNode)
 registerNode(compareDatasetsNode)
 registerNode(noOpNode)
