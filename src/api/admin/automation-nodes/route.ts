@@ -17,6 +17,8 @@ export const GET = async (
       outputs: node.outputs ?? ["main"],
       outputs_from: node.outputsFrom ?? null,
       parameters: node.parameters ?? null,
+      attachment_kind: node.attachmentKind ?? null,
+      attachment_ports: node.attachmentPorts ?? [],
       durable_only: Boolean(node.durableOnly),
       simple_only: Boolean(node.simpleOnly),
     })),

@@ -15,11 +15,11 @@ import {
 import "@xyflow/react/dist/style.css"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@medusajs/ui"
-import type { NodeRun } from "../../../types"
+import type { AutomationAttachment, NodeRun } from "../../../types"
 import { isNoteId, NOTE_STYLE, type Note } from "../../lib/notes"
 import { useLoopIterations, type Automation, type NodeTypeInfo, type WorkflowInfo } from "../../lib/api"
 import { outputsOf } from "../../../nodes/outputs"
-import { TRIGGER_TYPE } from "../../lib/graph-edit"
+import { attachmentKey, TRIGGER_TYPE } from "../../lib/graph-edit"
 import { edgeKey, layoutGraph } from "../../lib/layout"
 import { inFlight, latestByNode, nodeState, runCounts, wasTaken } from "../../lib/run-status"
 import { FLOW_CSS, FlowEdge } from "./flow-edge"
@@ -37,6 +37,7 @@ export type Positions = Record<string, { x: number; y: number }>
 export type EditHandlers = {
   onMove: (id: string, position: { x: number; y: number }) => void
   onConnect: (connection: { source: string; target: string; output: string }) => void
+  onAttach: (connection: AutomationAttachment) => void
   onDeleteNodes: (ids: string[]) => void
   onDeleteConnections: (keys: string[]) => void
   /** A palette item was dropped; the position is in canvas coordinates. */
@@ -206,6 +207,8 @@ export function AutomationCanvas({
             node,
             title: node.name,
             subtitle: node.type === TRIGGER_TYPE ? describeTrigger(automation) : describeNode(node) ?? workflow?.label ?? null,
+            attachmentKind: info?.attachment_kind,
+            attachmentPorts: info?.attachment_ports,
             outputs: outputsOf({ outputs: info?.outputs, outputsFrom: info?.outputs_from }, node.parameters, node.on_error),
             state: loopIsActive && loopBodyIds.has(node.id) && !childStepIds.has(node.id)
               ? "idle"
@@ -230,8 +233,14 @@ export function AutomationCanvas({
   )
 
   const edges = useMemo<Edge[]>(
-    () =>
-      graph.connections.map((connection) => {
+    () => [
+      ...(graph.attachments ?? []).map(({ source, target, port }): Edge => ({
+        id: attachmentKey({ source, target, port }),
+        source, target, sourceHandle: "attachment", targetHandle: `attachment:${port}`,
+        type: "smoothstep", deletable: Boolean(edit), selected: Boolean(edit) && selectedEdge === attachmentKey({ source, target, port }),
+        style: { strokeDasharray: "4 4", strokeWidth: 2, stroke: "var(--fg-muted, #a1a1aa)" },
+      })),
+      ...graph.connections.map((connection) => {
         const output = connection.output ?? "main"
         const loopEntryTaken = connection.source === loopRun?.node_id && output === "loop" && childStepIds.has(connection.target)
         const taken = loopEntryTaken || wasTaken(connection, latest)
@@ -270,6 +279,7 @@ export function AutomationCanvas({
           labelBgStyle: { fill: "var(--bg-base, #fff)" },
         }
       }),
+    ],
     [graph, layout, latest, edit, live, selectedEdge, loopRun, childStepIds]
   )
 
@@ -296,6 +306,11 @@ export function AutomationCanvas({
   const onConnect = useCallback(
     (connection: Connection) => {
       if (connection.source && connection.target) {
+        if (connection.sourceHandle === "attachment" && connection.targetHandle?.startsWith("attachment:")) {
+          edit?.onAttach({ source: connection.source, target: connection.target, port: connection.targetHandle.slice("attachment:".length) })
+          return
+        }
+        if (connection.sourceHandle === "attachment" || connection.targetHandle?.startsWith("attachment:")) return
         edit?.onConnect({
           source: connection.source,
           target: connection.target,

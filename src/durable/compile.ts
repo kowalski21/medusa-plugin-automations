@@ -1,3 +1,4 @@
+import { attachmentRunner } from "../runner/attachments"
 import {
   StepResponse,
   WorkflowData,
@@ -286,6 +287,11 @@ function buildNodeStep(
           run_id: run.run_id,
           container,
           credentials: session,
+          runAttachments: attachmentRunner({
+            graph, parentId: node.id, automation, trigger: run.trigger, runId: run.run_id,
+            now: new Date(run.started_at), outputsByName, session, container,
+            log: (entry) => recordNodeRun(service, run.run_id, entry),
+          }),
           durable: { run_id: run.run_id, node_id: node.id, attempt: attempt ?? 1 },
         }
 

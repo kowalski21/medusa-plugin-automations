@@ -1,4 +1,4 @@
-import type { AutomationConnection, AutomationGraph, AutomationNode } from "../../types"
+import type { AutomationAttachment, AutomationConnection, AutomationGraph, AutomationNode } from "../../types"
 import { edgeKey } from "./layout"
 
 export const TRIGGER_TYPE = "trigger"
@@ -48,18 +48,35 @@ export function removeNodes(graph: AutomationGraph, ids: string[]): AutomationGr
   const gone = new Set(
     ids.filter((id) => graph.nodes.find((n) => n.id === id)?.type !== TRIGGER_TYPE)
   )
+  // Deleting a root also deletes the capabilities attached beneath it.
+  let size = 0
+  while (size !== gone.size) {
+    size = gone.size
+    for (const { source, target } of graph.attachments ?? []) {
+      if (gone.has(target)) gone.add(source)
+    }
+  }
   if (!gone.size) {
     return graph
   }
   return {
+    ...graph,
     nodes: graph.nodes.filter((n) => !gone.has(n.id)),
     connections: graph.connections.filter((c) => !gone.has(c.source) && !gone.has(c.target)),
+    ...(graph.attachments ? { attachments: graph.attachments.filter((c) => !gone.has(c.source) && !gone.has(c.target)) } : {}),
   }
 }
 
+export const attachmentKey = ({ source, target, port }: AutomationAttachment) =>
+  JSON.stringify(["attachment", source, target, port])
+
 export function removeConnections(graph: AutomationGraph, keys: string[]): AutomationGraph {
   const gone = new Set(keys)
-  return { ...graph, connections: graph.connections.filter((c) => !gone.has(edgeKey(c))) }
+  return {
+    ...graph,
+    connections: graph.connections.filter((c) => !gone.has(edgeKey(c))),
+    ...(graph.attachments ? { attachments: graph.attachments.filter((c) => !gone.has(attachmentKey(c))) } : {}),
+  }
 }
 
 /** Why a connection cannot be made, or null when it can. */

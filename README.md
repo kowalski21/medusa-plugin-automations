@@ -153,17 +153,22 @@ trust to write JavaScript.
 
 ### Inventory Sync cluster
 
-Add **Inventory Sync** from the palette and select its root on the canvas to configure the **Source**,
-**Mapping** and **Validation** attachments.
+Add **Inventory Sync** from the palette. Select its root and use the **Source**, **Mapping** and
+**Validators** menus to add individual nodes. Dashed connections bind their capabilities to the
+root, and each sub-node has its own settings and result in the run log.
 
-- **Source** accepts CSV text with a header row (paste it, use an expression, or pass it from the
-  previous node) or an ERP GET endpoint returning JSON. For a response such as `{ "items": [...] }`,
-  set **Rows path** to `items`. If the endpoint needs authentication, select a saved ERP credential.
-- **Mapping** defaults to the `sku`, `warehouse` and `quantity` fields. Set a single Medusa stock location
-  ID for the whole feed, or map external warehouse codes to Medusa stock location IDs.
-- **Validation** checks the entire batch before any write. Duplicate targets, unknown SKUs or locations,
-  and invalid quantities go through `rejected` with issue messages. You can cap per-row quantities and
-  opt in to creating missing levels for existing inventory items.
+- **Source** takes one **CSV Source** or **ERP JSON Source**. CSV text needs a header row and can be
+  pasted or passed from the previous node. The ERP node reads JSON over GET, supports a saved HTTP
+  credential, and can read an array at a path such as `items`.
+- **Mapping** takes one **Warehouse Mapping**. It defaults to `sku`, `warehouse` and `quantity`.
+  Set a single Medusa stock location ID or map external warehouse codes to stock location IDs.
+- **Validators** accepts multiple nodes. **Stock Quantity Limit** checks the complete mapped batch
+  and reports violations with the original row number. The root still rejects duplicate targets,
+  unknown SKUs or locations, and invalid quantities. The root's **Create missing inventory levels**
+  option allows creating levels for existing inventory items.
+
+Existing saved graphs still run. Opening a legacy graph with literal Source and Mapping settings
+in the editor converts those settings to separate nodes in the draft, including its quantity limit.
 
 Start with **Preview**. Its `preview` output lists the previous and proposed stocked quantity and
 the planned action for each SKU and location. **Apply** sets absolute stocked quantities through

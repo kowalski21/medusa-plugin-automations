@@ -1,3 +1,4 @@
+import { attachmentRunner } from "./attachments"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { CredentialSession } from "../credentials"
 import { getNode } from "../nodes"
@@ -98,6 +99,10 @@ export async function runSingleNode({
       run_id: runId,
       container,
       credentials: session,
+      runAttachments: attachmentRunner({
+        graph, parentId: node.id, automation, trigger, runId, now: new Date(), outputsByName, session,
+        container, log: () => {},
+      }),
     })
     return {
       node_run: session.redact({

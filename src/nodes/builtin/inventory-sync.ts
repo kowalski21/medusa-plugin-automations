@@ -5,6 +5,8 @@ import { INVENTORY_SYNC_WORKFLOW_ID } from "../../types"
 import type { InventorySyncResult } from "../../workflows/inventory-sync"
 import "../../workflows/inventory-sync"
 import { isExpression } from "../../expression"
+import type { JsonSchema } from "../../discovery/schema"
+import type { AttachmentPort } from "../../types"
 import type { NodeDefinition, NodeExecuteArgs } from "../registry"
 import { parseCsv } from "./csv"
 import { httpRequestNode } from "./http-request"
@@ -16,16 +18,17 @@ const MAX_CSV_BYTES = 1_000_000
 
 type InventorySyncParameters = {
   operation?: "preview" | "apply"
+  allow_create?: boolean
   import_id?: string
   preview_token?: string
-  source: {
+  source?: {
     operation: "csv" | "erp"
     text?: string
     delimiter?: string
     url?: string
     rows_path?: string
   }
-  mapping: {
+  mapping?: {
     sku_field?: string
     warehouse_field?: string
     quantity_field?: string
@@ -53,7 +56,7 @@ const quantity = (value: unknown) => {
 
 async function sourceRows(args: NodeExecuteArgs<InventorySyncParameters>) {
   const { parameters, input } = args
-  const source = parameters.source
+  const source = parameters.source!
   if (source.operation === "csv") {
     const text = source.text === "" ? input : source.text ?? input
     if (typeof text !== "string" || Buffer.byteLength(text) > MAX_CSV_BYTES) {
@@ -87,8 +90,10 @@ async function sourceRows(args: NodeExecuteArgs<InventorySyncParameters>) {
 
 function normalizeRows(
   rows: unknown,
-  { source, mapping, validation }: InventorySyncParameters
-): { snapshot: InventorySyncSnapshot; issues: string[] } {
+  sourceType: "csv" | "erp",
+  mapping: NonNullable<InventorySyncParameters["mapping"]>,
+  validation?: InventorySyncParameters["validation"]
+) {
   if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
     return invalid(`the source must return a list of up to ${MAX_ROWS} stock rows`)
   }
@@ -107,12 +112,12 @@ function normalizeRows(
     : quantity(validation.max_stocked_quantity) ?? invalid("maximum stocked quantity must be a non-negative whole number")
   const fields = [mapping.sku_field ?? "sku", mapping.warehouse_field ?? "warehouse", mapping.quantity_field ?? "quantity"]
   if (fields.some((field) => !identifier(field))) invalid("mapping field names must be nonempty text")
-  const read = (row: Record<string, unknown>, field: string) => source.operation === "csv"
+  const read = (row: Record<string, unknown>, field: string) => sourceType === "csv"
     ? Object.hasOwn(row, field) ? row[field] : undefined
     : getPath(row, field)
   const [skuField, warehouseField, quantityField] = fields
   const issues: string[] = []
-  const stockByTarget = new Map<string, InventorySyncSnapshot["rows"][number]>()
+  const stockByTarget = new Map<string, { row: InventorySyncSnapshot["rows"][number]; row_number: number }>()
   for (const [index, row] of rows.entries()) {
     const at = `Row ${index + 1}`
     if (!isObject(row)) {
@@ -131,26 +136,47 @@ function normalizeRows(
     else if (stocked === undefined || stocked > max) issues.push(`${at}: stocked quantity must be a non-negative whole number at or below ${max}`)
     else if (stockByTarget.has(key)) issues.push(`${at}: duplicate SKU "${sku}" at "${location}"`)
     else {
-      stockByTarget.set(key, { sku, location_id: location, stocked_quantity: stocked })
+      stockByTarget.set(key, { row: { sku, location_id: location, stocked_quantity: stocked }, row_number: index + 1 })
     }
   }
   const sortedRows = [...stockByTarget.keys()].sort().map((key) => stockByTarget.get(key)!)
-  return { snapshot: { rows: sortedRows, allow_create: validation?.allow_create === true }, issues }
+  return {
+    snapshot: { rows: sortedRows.map(({ row }) => row), allow_create: validation?.allow_create === true },
+    row_numbers: sortedRows.map(({ row_number }) => row_number),
+    issues,
+  }
 }
 
 const csvOnly = { "x-operations": ["csv"] }
 const erpOnly = { "x-operations": ["erp"] }
 const applyOnly = { "x-operations": ["apply"] }
 
+const SOURCE_KIND = "inventory-source"
+const MAPPING_KIND = "inventory-mapping"
+const VALIDATOR_KIND = "inventory-validator"
+
+const attachmentPorts: AttachmentPort[] = [
+  { id: "source", label: "Source", kind: SOURCE_KIND, min: 1, max: 1 },
+  { id: "mapping", label: "Mapping", kind: MAPPING_KIND, min: 1, max: 1 },
+  { id: "validators", label: "Validators", kind: VALIDATOR_KIND, min: 0 },
+]
+
+const usesEmbeddedAttachments = ({ source, mapping }: InventorySyncParameters) =>
+  source !== undefined || mapping !== undefined
+
+type Feed = { rows: unknown; format: "csv" | "erp" }
+
 export const inventorySyncNode: NodeDefinition<InventorySyncParameters> = {
   type: "inventory_sync",
   label: "Inventory Sync",
   description: "Preview or apply a snapshot of stocked quantities from CSV or an ERP JSON feed.",
   outputs: ["preview", "applied", "rejected"],
+  attachmentPorts,
+  usesEmbeddedAttachments,
   parameters: {
     type: "object",
-    required: ["source", "mapping"],
     properties: {
+      allow_create: { type: "boolean", title: "Create missing inventory levels" },
       operation: { enum: ["preview", "apply"], default: "preview", "x-show-default": true },
       source: {
         title: "Source",
@@ -192,6 +218,9 @@ export const inventorySyncNode: NodeDefinition<InventorySyncParameters> = {
   check: (parameters) => {
     const { operation, source, mapping, import_id } = parameters
     const errors: string[] = []
+    if (usesEmbeddedAttachments(parameters) && (source === undefined || mapping === undefined)) {
+      errors.push("parameters: embedded Inventory Sync requires both source and mapping")
+    }
     if (operation === "apply" && !isExpression(import_id) && !identifier(import_id)) errors.push("parameters.import_id: an import ID is required for apply")
     if (source?.operation === "erp" && !(typeof source.url === "string" && source.url.trim())) errors.push("parameters.source.url: an ERP feed URL is required")
     const hasWarehouseMap = mapping && (isExpression(mapping.warehouses)
@@ -202,22 +231,40 @@ export const inventorySyncNode: NodeDefinition<InventorySyncParameters> = {
     return errors
   },
   execute: async (args) => {
-    const { parameters, container, automation, signal } = args
+    const { parameters, container, automation, signal, runAttachments } = args
     const { operation = "preview", source, mapping, preview_token } = parameters
     if (operation !== "preview" && operation !== "apply") return invalid("choose Preview or Apply")
-    if (!isObject(source) || !isObject(mapping)) return invalid("configure the source and mapping")
     const importId = identifier(parameters.import_id)
     if (operation === "apply" && !importId) return invalid("apply needs a stable import ID")
     if (operation === "apply" && preview_token !== undefined && (typeof preview_token !== "string" || !/^[a-f\d]{64}$/.test(preview_token))) {
       return invalid("use a preview token from an Inventory Sync preview")
     }
-    const { snapshot, issues } = normalizeRows(await sourceRows(args), parameters)
     const rejected = (issues: string[]) => ({
       branch: "rejected",
       output: { status: "rejected", issues },
       logs: [`Rejected inventory sync with ${issues.length} issue(s)`],
     })
-    if (issues.length) return rejected(issues)
+    let mapped: ReturnType<typeof normalizeRows>
+    if (runAttachments) {
+      const [feed] = await runAttachments("source", args.input)
+      const [mappingResult] = await runAttachments("mapping", feed?.output)
+      if (!mappingResult) return invalid("attach a source and a mapping")
+      mapped = mappingResult.output as ReturnType<typeof normalizeRows>
+      if (parameters.allow_create !== undefined && typeof parameters.allow_create !== "boolean") {
+        return invalid("create missing inventory levels must be true or false")
+      }
+      mapped.snapshot.allow_create = parameters.allow_create === true
+    } else {
+      if (!isObject(source) || !isObject(mapping)) return invalid("configure the source and mapping")
+      mapped = normalizeRows(await sourceRows(args), source.operation, mapping, parameters.validation)
+    }
+    if (mapped.issues.length) return rejected(mapped.issues)
+    const { snapshot, row_numbers } = mapped
+    const validations = await runAttachments?.("validators", { rows: snapshot.rows, row_numbers }) ?? []
+    const policyIssues = validations.flatMap(({ node_name, output }) =>
+      (output as { issues: string[] }).issues.map((issue) => `${node_name}: ${issue}`)
+    )
+    if (policyIssues.length) return rejected(policyIssues)
     signal?.throwIfAborted()
 
     if (operation === "preview") {
@@ -254,5 +301,78 @@ export const inventorySyncNode: NodeDefinition<InventorySyncParameters> = {
       output: { status: "applied", import_id: importId, changes: result.changes, changed, replayed },
       logs: [replayed ? `Replayed import "${importId}"` : `Import "${importId}": ${changed} inventory level(s) changed`],
     }
+  },
+}
+
+
+const rootFields = inventorySyncNode.parameters!.properties as Record<string, JsonSchema>
+const sourceFields = rootFields.source.properties as Record<string, JsonSchema>
+const sourceField = (key: string) => {
+  const { "x-operations": _operations, "x-show-for-operations": _visibility, ...field } = sourceFields[key]
+  return field
+}
+
+export const inventoryCsvSource: NodeDefinition<{ text?: string; delimiter?: string }> = {
+  type: "inventory_csv_source",
+  label: "CSV Source",
+  attachmentKind: SOURCE_KIND,
+  parameters: {
+    type: "object",
+    properties: { text: { ...sourceField("text"), "x-show-default": true }, delimiter: sourceField("delimiter") },
+  },
+  execute: async (args) => ({
+    output: { format: "csv", rows: await sourceRows({ ...args, parameters: { source: { operation: "csv", ...args.parameters } } }) } satisfies Feed,
+  }),
+}
+
+export const inventoryErpSource: NodeDefinition<{ url: string; rows_path?: string; credential?: string }> = {
+  type: "inventory_erp_source",
+  label: "ERP JSON Source",
+  attachmentKind: SOURCE_KIND,
+  parameters: {
+    type: "object",
+    required: ["url"],
+    properties: { url: sourceField("url"), rows_path: sourceField("rows_path"), credential: rootFields.credential },
+  },
+  execute: async (args) => {
+    const { credential, ...source } = args.parameters
+    const rows = await sourceRows({ ...args, parameters: { source: { operation: "erp", ...source }, credential } })
+    return { output: { rows, format: "erp" } satisfies Feed }
+  },
+}
+
+export const inventoryWarehouseMapping: NodeDefinition<NonNullable<InventorySyncParameters["mapping"]>> = {
+  type: "inventory_warehouse_mapping",
+  label: "Warehouse Mapping",
+  attachmentKind: MAPPING_KIND,
+  parameters: rootFields.mapping,
+  check: (parameters) => inventorySyncNode.check!({ source: { operation: "csv" }, mapping: parameters }),
+  execute: ({ input, parameters }) => {
+    if (!isObject(input) || (input.format !== "csv" && input.format !== "erp")) return invalid("mapping needs the output of a stock feed")
+    const output = normalizeRows(input.rows, input.format, parameters)
+    return { output, branch: output.issues.length ? "rejected" : "mapped" }
+  },
+}
+
+export const inventoryQuantityLimit: NodeDefinition<{ maximum: number }> = {
+  type: "inventory_quantity_limit",
+  label: "Stock Quantity Limit",
+  attachmentKind: VALIDATOR_KIND,
+  parameters: {
+    type: "object",
+    required: ["maximum"],
+    properties: { maximum: { type: "integer", title: "Maximum stocked quantity" } },
+  },
+  execute: ({ input, parameters }) => {
+    const maximum = quantity(parameters.maximum) ?? invalid("maximum stocked quantity must be a non-negative whole number")
+    if (!isObject(input) || !Array.isArray(input.rows) || !Array.isArray(input.row_numbers)) {
+      return invalid("quantity limit needs a mapped stock batch")
+    }
+    const { rows, row_numbers } = input as { rows: InventorySyncSnapshot["rows"]; row_numbers: number[] }
+    const issues = rows.flatMap(({ sku, stocked_quantity }, index) => stocked_quantity > maximum
+      ? [`Row ${row_numbers[index]} (SKU "${sku}"): ${stocked_quantity} exceeds maximum ${maximum}`]
+      : []
+    )
+    return { output: { issues }, branch: issues.length ? "rejected" : "passed" }
   },
 }

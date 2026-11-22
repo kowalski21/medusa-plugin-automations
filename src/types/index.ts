@@ -61,9 +61,26 @@ export type AutomationConnection = {
   output?: string
 }
 
+export type AttachmentPort = {
+  id: string
+  label: string
+  kind: string
+  min: number
+  max?: number
+}
+
+export type AutomationAttachment = {
+  /** The sub-node providing a capability. */
+  source: string
+  /** The node consuming the capability. */
+  target: string
+  port: string
+}
+
 export type AutomationGraph = {
   nodes: AutomationNode[]
   connections: AutomationConnection[]
+  attachments?: AutomationAttachment[]
 }
 
 /** Who started a run through a Run automation node, and the automations on the way here. */
@@ -96,6 +113,7 @@ export type NodeRun = {
   node_id: string
   node_name: string
   node_type: string
+  parent_node_id?: string
   status: "success" | "failed" | "waiting" | "canceled"
   input: unknown
   output?: unknown

@@ -40,6 +40,7 @@ import {
   updateNode,
   type GraphProblems,
 } from "../../../lib/graph-edit"
+import { liftInventorySyncAttachments } from "../../../lib/inventory-sync-graph"
 import { NODE_WIDTH, X_GAP, layoutGraph } from "../../../lib/layout"
 import type { AutomationGraph } from "../../../../types"
 import { latestByNode, nodeState } from "../../../lib/run-status"
@@ -317,6 +318,34 @@ const AutomationPage = () => {
           checkpoint()
           return addConnection(prev, connection)
         }),
+      onAttach: (wire) => {
+        const graph = live.current?.graph
+        if (!graph) return
+        const child = graph.nodes.find(({ id }) => id === wire.source)
+        const root = graph.nodes.find(({ id }) => id === wire.target)
+        const types = nodeTypes.data?.node_types ?? []
+        const kind = types.find(({ type }) => type === child?.type)?.attachment_kind
+        const port = types.find(({ type }) => type === root?.type)?.attachment_ports?.find(({ id }) => id === wire.port)
+        const bindings = graph.attachments ?? []
+        if (!kind || port?.kind !== kind || wire.source === wire.target || bindings.some(({ source }) => source === wire.source)) {
+          setNotice("Choose a compatible port for this sub-node")
+          return
+        }
+        if (port.max !== undefined && bindings.filter(({ target, port }) => target === wire.target && port === wire.port).length >= port.max) {
+          setNotice("This attachment port is full")
+          return
+        }
+        const parents = new Map(bindings.map(({ source, target }) => [source, target]))
+        for (let rootId: string | undefined = wire.target; rootId; rootId = parents.get(rootId)) {
+          if (rootId === wire.source) {
+            setNotice("Attachments cannot form a cycle")
+            return
+          }
+        }
+        checkpoint()
+        setNotice(null)
+        setDraft({ ...graph, attachments: [...bindings, wire] })
+      },
       onDeleteNodes: deleteSelection,
       onDeleteConnections: (keys) => {
         checkpoint("delete")
@@ -333,7 +362,7 @@ const AutomationPage = () => {
         })
       },
     }),
-    [checkpoint, deleteSelection, undo, redo, history.canUndo, history.canRedo]
+    [checkpoint, deleteSelection, undo, redo, history.canUndo, history.canRedo, nodeTypes.data]
   )
 
   // a run chosen from the runs page may be older than the ones listed here
@@ -446,16 +475,25 @@ const AutomationPage = () => {
   const startEditing = () => {
     setPanel(null)
     setViewVersion(null)
-    const known = new Set(a.graph.nodes.map((n) => n.id))
+    const graph = liftInventorySyncAttachments(structuredClone(a.graph))
+    const known = new Set(graph.nodes.map((n) => n.id))
     const saved = savedLayout(a)
-    const placed: Positions = { ...layoutGraph(a.graph).positions }
+    const automatic = layoutGraph(graph).positions
+    const placed: Positions = { ...automatic }
     for (const [nodeId, position] of Object.entries(saved)) {
       if (known.has(nodeId)) placed[nodeId] = position
     }
     setMoved(false)
     history.clear()
     pastes.current = 0
-    setDraft(structuredClone(a.graph))
+    for (const { source, target } of graph.attachments ?? []) {
+      if (saved[source] || !placed[target] || !automatic[target] || !automatic[source]) continue
+      placed[source] = {
+        x: placed[target].x + automatic[source].x - automatic[target].x,
+        y: placed[target].y + automatic[source].y - automatic[target].y,
+      }
+    }
+    setDraft(graph)
     setDraftPositions(placed)
     setDraftNotes(savedNotes(a))
     setProblems(null)
@@ -756,6 +794,18 @@ const AutomationPage = () => {
                 onChange={(patch) => {
                   checkpoint(`edit:${selectedNode.id}`)
                   setDraft((prev) => (prev ? updateNode(prev, selectedNode.id, patch) : prev))
+                }}
+                onAddAttachment={(port, child) => {
+                  if (!draft) return
+                  checkpoint()
+                  const { graph, node } = addNode(draft, child)
+                  const bindings = graph.attachments ?? []
+                  const siblings = bindings.filter(({ target }) => target === selectedNode.id)
+                  const anchor = draftPositions[selectedNode.id] ?? { x: 0, y: 0 }
+                  const x = Math.max(anchor.x - 150, ...siblings.map(({ source }) => draftPositions[source]?.x ?? anchor.x))
+                  setDraftPositions((current) => ({ ...current, [node.id]: { x: x + 150, y: anchor.y + 168 } }))
+                  setDraft({ ...graph, attachments: [...bindings, { source: node.id, target: selectedNode.id, port }] })
+                  setSelectedId(node.id)
                 }}
                 onDelete={() => handlers.onDeleteNodes([selectedNode.id])}
               />

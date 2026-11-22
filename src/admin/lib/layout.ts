@@ -25,7 +25,8 @@ export const edgeKey = (connection: AutomationConnection) =>
  * decides where everything goes. Loops are drawn but do not affect layers.
  */
 export function layoutGraph(graph: AutomationGraph): Layout {
-  const ids = graph.nodes.map((node) => node.id)
+  const attachmentNodes = new Set(graph.attachments?.map(({ source }) => source))
+  const ids = graph.nodes.filter(({ id }) => !attachmentNodes.has(id)).map(({ id }) => id)
   const known = new Set(ids)
   const connections = graph.connections.filter(
     (c) => known.has(c.source) && known.has(c.target)
@@ -114,7 +115,15 @@ export function layoutGraph(graph: AutomationGraph): Layout {
     column.forEach((id, row) => order.set(id, row))
   })
 
-  const verticalSpacing = NODE_HEIGHT + Y_GAP + (graph.nodes.some((node) => node.type === "inventory_sync") ? INVENTORY_SYNC_ATTACHMENT_HEIGHT : 0)
+  const parents = new Map<string, string[]>()
+  for (const { source, target } of graph.attachments ?? []) {
+    const children = parents.get(target) ?? []
+    children.push(source)
+    parents.set(target, children)
+  }
+  const clusterWidth = Math.max(0, ...[...parents.values()].map((children) => children.length * 150))
+  const verticalSpacing = NODE_HEIGHT + Y_GAP + (parents.size ? 210 :
+    graph.nodes.some((node) => node.type === "inventory_sync") ? INVENTORY_SYNC_ATTACHMENT_HEIGHT : 0)
   const tallest = Math.max(1, ...columns.map((column) => column?.length ?? 0))
   const positions: Layout["positions"] = {}
   columns.forEach((column, index) => {
@@ -122,11 +131,23 @@ export function layoutGraph(graph: AutomationGraph): Layout {
     const offset = ((tallest - column.length) * verticalSpacing) / 2
     column.forEach((id, row) => {
       positions[id] = {
-        x: index * (NODE_WIDTH + X_GAP),
+        x: index * Math.max(NODE_WIDTH + X_GAP, clusterWidth),
         y: offset + row * verticalSpacing,
       }
     })
   })
 
+  const positionChildren = (id: string, visited: Set<string>) => {
+    const root = positions[id]
+    const children = parents.get(id) ?? []
+    children.forEach((child, index) => {
+      if (visited.has(child)) return
+      visited.add(child)
+      positions[child] = { x: root.x + (index - (children.length - 1) / 2) * 150, y: root.y + 168 }
+      if (unreachable.has(id)) unreachable.add(child)
+      positionChildren(child, visited)
+    })
+  }
+  for (const id of ids) positionChildren(id, new Set([id]))
   return { positions, unreachable, backEdges }
 }

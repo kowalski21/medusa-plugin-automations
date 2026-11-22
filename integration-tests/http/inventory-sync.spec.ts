@@ -2,6 +2,8 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import type { IInventoryService, IStockLocationService } from "@medusajs/framework/types"
+import { liftInventorySyncAttachments } from "../../src/admin/lib/inventory-sync-graph"
+import type { AutomationGraph } from "../../src/types"
 import { Modules } from "@medusajs/framework/utils"
 import { adminHeaders, createAdminUser } from "../helpers/create-admin-user"
 
@@ -114,6 +116,93 @@ medusaIntegrationTestRunner({
           expect(await inventoryAt(secondary.id)).toBeUndefined()
           expect((await run({ operation: "apply", source: erp, import_id: "snapshot-2" })).branch).toBe("applied")
           expect(await inventoryAt(secondary.id)).toBe(2)
+        } finally {
+          await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+        }
+      }
+    )
+
+    it.each(["simple", "durable"])(
+      "runs real attachments and can swap CSV for ERP in %s mode",
+      async (execution_mode) => {
+        const container = getContainer()
+        await createAdminUser(container)
+        const inventory: IInventoryService = container.resolve(Modules.INVENTORY)
+        const locations: IStockLocationService = container.resolve(Modules.STOCK_LOCATION)
+        const [first, second] = await inventory.createInventoryItems([{ sku: "ATTACHED-A" }, { sku: "ATTACHED-B" }])
+        const location = await locations.createStockLocations({ name: "Attachment tests" })
+        await inventory.createInventoryLevels([first, second].map(({ id }) => ({
+          inventory_item_id: id, location_id: location.id, stocked_quantity: 5,
+        })))
+        const levels = async () => (await inventory.listInventoryLevels({
+          inventory_item_id: [first.id, second.id], location_id: location.id,
+        })).map(({ stocked_quantity }) => stocked_quantity).sort((a, b) => a - b)
+
+        const oldGraph: AutomationGraph = {
+          nodes: [
+            { id: "trigger", name: "Trigger", type: "trigger" },
+            { id: "sync", name: "Inventory Sync", type: "inventory_sync", parameters: {
+              operation: "={{ $json.operation ?? 'preview' }}", import_id: "={{ $json.import_id }}",
+              source: { operation: "csv", text: "={{ $json.csv }}" },
+              mapping: { stock_location_id: location.id },
+              validation: { max_stocked_quantity: 100 },
+            } },
+          ],
+          connections: [{ source: "trigger", target: "sync" }],
+        }
+        const graph = liftInventorySyncAttachments(oldGraph)
+        expect(oldGraph.attachments).toBeUndefined()
+        const source = graph.attachments!.find(({ port }) => port === "source")!
+        const invalidGraph = { ...graph, attachments: graph.attachments!.map((wire) =>
+          wire.source === source.source ? { ...wire, port: "mapping" } : wire) }
+        const invalid = await api.post("/admin/automations", { name: "Invalid cluster", execution_mode, graph: invalidGraph }, {
+          ...adminHeaders, validateStatus: (status) => status === 400,
+        })
+        expect(invalid.data.message).toContain("incompatible with port")
+
+        // Multiple validators attach to the same port. The strict one rejects the second CSV row.
+        graph.nodes.push({ id: "other_limit", name: "Other limit", type: "inventory_quantity_limit", parameters: { maximum: 200 } })
+        graph.attachments!.push({ source: "other_limit", target: "sync", port: "validators" })
+        const created = await api.post("/admin/automations", { name: "Attached stock sync", execution_mode, graph }, adminHeaders)
+        const id = created.data.automation.id
+        const run = async (data: Record<string, unknown>) => {
+          let { data: { run } } = await api.post(`/admin/automations/${id}/run`, { data }, adminHeaders)
+          const deadline = Date.now() + 20_000
+          while (run.status === "running" && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100))
+            run = (await api.get(`/admin/automations/${id}/runs/${run.id}`, adminHeaders)).data.run
+          }
+          expect(run.status).toBe("success")
+          return run.node_runs.items as { node_id: string; node_name: string; branch: string; parent_node_id?: string; output: any }[]
+        }
+        const rejected = await run({ operation: "apply", import_id: "rejected", csv: "sku,quantity\nATTACHED-A,8\nATTACHED-B,101" })
+        expect(rejected.find(({ node_name }) => node_name === "Stock Quantity Limit")).toMatchObject({
+          parent_node_id: "sync", branch: "rejected", output: { issues: [expect.stringContaining('Row 2 (SKU "ATTACHED-B")')] },
+        })
+        expect(rejected.find(({ node_id }) => node_id === "other_limit")?.branch).toBe("passed")
+        expect(rejected.find(({ node_id }) => node_id === "sync")?.branch).toBe("rejected")
+        expect(await levels()).toEqual([5, 5])
+
+        const server = createServer((_req, response) => {
+          response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify([
+            { sku: "ATTACHED-A", quantity: 8 }, { sku: "ATTACHED-B", quantity: 9 },
+          ]))
+        })
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+        try {
+          const { port } = server.address() as AddressInfo
+          const next = {
+            ...graph,
+            nodes: graph.nodes.map((node) => node.id === source.source ? {
+              ...node, type: "inventory_erp_source", name: "ERP JSON Source",
+              parameters: { url: `http://127.0.0.1:${port}/stocks` },
+            } : node),
+          }
+          await api.post(`/admin/automations/${id}`, { graph: next }, adminHeaders)
+          const applied = await run({ operation: "apply", import_id: "erp" })
+          expect(applied.find(({ node_name }) => node_name === "ERP JSON Source")).toMatchObject({ parent_node_id: "sync", branch: "main" })
+          expect(applied.find(({ node_id }) => node_id === "sync")?.branch).toBe("applied")
+          expect(await levels()).toEqual([8, 9])
         } finally {
           await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
         }

@@ -2,6 +2,7 @@ import { validateWorkflowParameters } from "../discovery/catalog"
 import { validateAgainstSchema } from "../discovery/validate-input"
 import { getNode } from "../nodes"
 import { workflowIdOf } from "../nodes/builtin/workflow-node"
+import { validateAttachments } from "./attachments"
 import { loopScopes } from "./loop-scopes"
 import { outputsOf } from "../nodes/outputs"
 import { AutomationExecutionMode, AutomationGraph } from "../types"
@@ -214,6 +215,7 @@ export function validateGraph(
     }
   }
 
+  errors.push(...validateAttachments(graph))
   if (mode === "durable") errors.push(...loopScopes(graph).errors)
   if (mode === "simple") errors.push(...simpleLoopProblems(graph))
 

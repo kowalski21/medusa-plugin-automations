@@ -1,4 +1,4 @@
-import type { AutomationConnection, AutomationGraph, AutomationNode } from "../../types"
+import type { AutomationAttachment, AutomationConnection, AutomationGraph, AutomationNode } from "../../types"
 import { TRIGGER_TYPE, uniqueId, uniqueName } from "./graph-edit"
 import { cleanNotes, isNoteId, newNoteId, type Note } from "./notes"
 
@@ -13,6 +13,7 @@ export type ClipboardPayload = {
   version: 1
   nodes: AutomationNode[]
   connections: AutomationConnection[]
+  attachments?: AutomationAttachment[]
   positions: Positions
   notes: Note[]
 }
@@ -25,6 +26,11 @@ export function copySelection(
   ids: string[]
 ): ClipboardPayload | null {
   const chosen = new Set(ids)
+  let size = 0
+  while (size !== chosen.size) {
+    size = chosen.size
+    for (const { source, target } of graph.attachments ?? []) if (chosen.has(target)) chosen.add(source)
+  }
   const nodes = graph.nodes.filter((n) => chosen.has(n.id) && n.type !== TRIGGER_TYPE)
   const kept = new Set(nodes.map((n) => n.id))
   const picked = notes.filter((n) => chosen.has(n.id))
@@ -35,6 +41,7 @@ export function copySelection(
     version: 1,
     nodes: structuredClone(nodes),
     connections: graph.connections.filter((c) => kept.has(c.source) && kept.has(c.target)).map((c) => ({ ...c })),
+    ...(graph.attachments ? { attachments: graph.attachments.filter((c) => kept.has(c.source) && kept.has(c.target)) } : {}),
     positions: Object.fromEntries(nodes.flatMap((n) => (positions[n.id] ? [[n.id, positions[n.id]]] : []))),
     notes: structuredClone(picked),
   }
@@ -60,6 +67,9 @@ export function parseClipboard(text: string): ClipboardPayload | null {
     connections: raw.connections.filter(
       (c: any) => c && ids.has(c.source) && ids.has(c.target)
     ),
+    ...(Array.isArray(raw.attachments) ? { attachments: raw.attachments.filter(
+      (c: any) => c && ids.has(c.source) && ids.has(c.target) && typeof c.port === "string"
+    ) } : {}),
     positions: raw.positions && typeof raw.positions === "object" ? raw.positions : {},
     notes: cleanNotes(raw.notes),
   }
@@ -105,6 +115,12 @@ export function pasteInto(
     ],
   }
 
+  if (payload.attachments?.length) {
+    next.attachments = [
+      ...next.attachments ?? [],
+      ...payload.attachments.map((wire) => ({ ...wire, source: renamed.get(wire.source)!, target: renamed.get(wire.target)! })),
+    ]
+  }
   const addedNotes = payload.notes.map((n) => ({ ...n, id: newNoteId(), x: n.x + offset.x, y: n.y + offset.y }))
   pasted.push(...addedNotes.map((n) => n.id))
 

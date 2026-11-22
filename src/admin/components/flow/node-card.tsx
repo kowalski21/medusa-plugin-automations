@@ -27,7 +27,7 @@ import {
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import type { ReactNode } from "react"
 import { describeTriggers, triggersOf } from "../../../triggers"
-import type { AutomationNode } from "../../../types"
+import type { AttachmentPort, AutomationNode } from "../../../types"
 import type { NodeState } from "../../lib/run-status"
 import { INVENTORY_SYNC_ATTACHMENT_HEIGHT, NODE_HEIGHT, NODE_WIDTH } from "../../lib/layout"
 import { Countdown } from "./countdown"
@@ -37,6 +37,8 @@ export type CardData = {
   title: string
   subtitle: string | null
   outputs: string[]
+  attachmentKind?: string | null
+  attachmentPorts?: AttachmentPort[]
   state: NodeState
   unreachable: boolean
   canRollback: boolean
@@ -71,7 +73,7 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
-  if (type === "inventory_sync") return "data"
+  if (type.startsWith("inventory_")) return "data"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
   if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload", "s3_upload"].includes(type)) return "network"
@@ -99,6 +101,10 @@ const iconFor = (type: string): ReactNode => {
   if (type === "stop") return <XCircle />
   if (type === "query") return <MagnifyingGlass />
   if (type === "inventory_sync") return <Layers3 />
+  if (type === "inventory_csv_source") return <ListBullet />
+  if (type === "inventory_erp_source") return <GlobeEurope />
+  if (type === "inventory_warehouse_mapping") return <MapPin />
+  if (type === "inventory_quantity_limit") return <CheckCircle />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -133,6 +139,8 @@ export function describeNode(node: AutomationNode): string | null {
   switch (node.type) {
     case "inventory_sync":
       return p.operation === "apply" ? "Apply stock" : p.operation === "preview" || !p.operation ? "Preview stock" : "Preview or apply"
+    case "inventory_quantity_limit":
+      return typeof p.maximum === "number" ? `Maximum ${p.maximum}` : null
     case "code":
       return p.mode === "run_each" ? "run for each item" : "run once with all items"
     case "postgres_query":
@@ -260,7 +268,11 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
   const style = STATE_STYLE[data.state]
   const kind = KIND_STYLE[kindOf(data.node.type)]
   const isTrigger = data.node.type === "trigger"
-  const isInventorySync = data.node.type === "inventory_sync"
+  const legacyInventorySync = data.node.type === "inventory_sync" && (
+    data.node.parameters?.source !== undefined || data.node.parameters?.mapping !== undefined
+  )
+  const ports = legacyInventorySync ? [] : data.attachmentPorts ?? []
+  const isAttachment = Boolean(data.attachmentKind)
   const source = (data.node.parameters?.source as { operation?: string } | undefined)?.operation
   const options = data.node.options
   const dimmed = data.state === "skipped" || data.unreachable
@@ -276,7 +288,7 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
   ].filter(Boolean) as string[]
 
   return (
-    <div style={{ width: NODE_WIDTH, height: height + (isInventorySync ? INVENTORY_SYNC_ATTACHMENT_HEIGHT : 0), position: "relative", opacity: dimmed ? 0.5 : 1 }}>
+    <div style={{ width: NODE_WIDTH, height: height + (legacyInventorySync ? INVENTORY_SYNC_ATTACHMENT_HEIGHT : ports.length ? 28 : 0), position: "relative", opacity: dimmed ? 0.5 : 1 }}>
       <div
         className={data.pulsing ? "automation-pulse" : undefined}
         style={{
@@ -323,7 +335,22 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
         )}
       </div>
 
-      {!isTrigger && <Handle type="target" position={Position.Left} style={{ ...port, top: height / 2 }} />}
+      {!isTrigger && !isAttachment && <Handle type="target" position={Position.Left} style={{ ...port, top: height / 2 }} />}
+      {isAttachment && <Handle id="attachment" type="source" position={Position.Top} style={{ ...port, background: kind.color }} />}
+      {ports.map(({ id, label }, index) => (
+        <Handle
+          key={id}
+          id={`attachment:${id}`}
+          type="target"
+          position={Position.Bottom}
+          style={{ ...port, left: ((index + 1) * 100) / (ports.length + 1) + "%", top: height, bottom: "auto",
+            background: kind.color, transform: "translate(-50%, -50%)" }}
+        >
+          <span style={{ position: "absolute", top: 12 + index % 2 * 13, left: "50%", transform: "translateX(-50%)",
+            color: "var(--fg-subtle, #71717a)", fontSize: 9, background: "var(--bg-base, #fff)",
+            pointerEvents: "none", whiteSpace: "nowrap" }}>{label}</span>
+        </Handle>
+      ))}
 
       {data.outputs.map((output, index) => {
         const top = height * (index + 1) / (outputs + 1)
@@ -355,7 +382,8 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
       <div
         style={{
           position: "absolute",
-          top: height + 8,
+          top: ports.length ? undefined : height + 8,
+          bottom: ports.length ? height + 35 : undefined,
           left: "50%",
           transform: "translateX(-50%)",
           width: 150,
@@ -389,7 +417,7 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
             {data.errors!.length === 1 ? data.errors![0] : `${data.errors!.length} problems`}
           </div>
         )}
-        {isInventorySync && (
+        {legacyInventorySync && (
           <div aria-label="Inventory Sync attachments" style={{ marginTop: 4, color: "var(--fg-subtle, #71717a)" }}>
             <div style={{ height: 8, width: 0, margin: "0 auto", borderLeft: "1px dashed currentColor" }} />
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4, position: "relative" }}>

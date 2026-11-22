@@ -53,6 +53,8 @@ export type AutomationRun = {
 import type { OutputsFrom } from "../../nodes/outputs"
 
 export type NodeTypeInfo = {
+  attachment_kind?: string | null
+  attachment_ports?: import("../../types").AttachmentPort[]
   type: string
   label: string
   description: string | null

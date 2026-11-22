@@ -105,7 +105,11 @@ export function parseFile(text: string): { file: AutomationFile } | { error: str
       execution_mode: raw.execution_mode,
       triggers: Array.isArray(raw.triggers) ? raw.triggers.filter((t: any) => t && ["event", "cron", "webhook"].includes(t.type)) : undefined,
       variables: raw.variables && typeof raw.variables === "object" && !Array.isArray(raw.variables) ? raw.variables : null,
-      graph: { nodes: graph.nodes, connections: graph.connections },
+      graph: {
+        nodes: graph.nodes,
+        connections: graph.connections,
+        ...(Array.isArray(graph.attachments) ? { attachments: graph.attachments } : {}),
+      },
       layout: raw.layout && typeof raw.layout === "object" ? raw.layout : undefined,
       notes: cleanNotes(raw.notes),
     },

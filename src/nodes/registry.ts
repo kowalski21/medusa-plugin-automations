@@ -1,6 +1,6 @@
 import { MedusaContainer } from "@medusajs/framework/types"
 import type { JsonSchema } from "../discovery/schema"
-import { AutomationTrigger } from "../types"
+import { AttachmentPort, AutomationTrigger } from "../types"
 import { workflowNodeFor } from "./builtin/workflow-node"
 import type { CredentialSession } from "../credentials"
 import type { OutputsFrom } from "./outputs"
@@ -42,6 +42,8 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
    * in the order of the connections.
    */
   inputs?: { node_id: string; node_name: string; output: unknown; branch: string }[]
+  /** Runs the sub-nodes bound to a named port with the supplied input. */
+  runAttachments?: (port: string, input: unknown) => Promise<{ node_name: string; output: unknown }[]>
 }
 
 /** What a parked node is waiting for besides time, shown in the run log. */
@@ -72,6 +74,9 @@ export type NodeDefinition<TParameters = Record<string, any>> = {
   type: string
   label: string
   description?: string
+  attachmentKind?: string
+  attachmentPorts?: AttachmentPort[]
+  usesEmbeddedAttachments?(parameters: TParameters): boolean
   /** Output names, for the editor. Defaults to `["main"]`. */
   outputs?: string[]
   /** Outputs named by the node's settings, such as one per case of a switch. */

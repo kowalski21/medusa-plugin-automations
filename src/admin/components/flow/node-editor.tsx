@@ -1,4 +1,4 @@
-import { Button, Input, Label, Text, Textarea } from "@medusajs/ui"
+import { Button, Input, Label, Select, Text, Textarea } from "@medusajs/ui"
 import { useMemo, useState } from "react"
 import type { AutomationGraph, AutomationNode, AutomationTrigger, NodeRun } from "../../../types"
 import { useWorkflowDetail, useWorkflowOutputs, type JsonSchema, type NodeTypeInfo } from "../../lib/api"
@@ -29,6 +29,7 @@ type Props = {
   onSwitchDurable?: () => void
   switching?: boolean
   onChange: (patch: Partial<Omit<AutomationNode, "id">>) => void
+  onAddAttachment?: (port: string, child: NodeTypeInfo) => void
   onDelete?: () => void
 }
 
@@ -159,7 +160,7 @@ const Tab = ({ active, onClick, children }: { active: boolean; onClick: () => vo
 )
 
 /** Edits a node: its name, its settings as a form (or JSON), and its retry options. */
-export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, onSwitchSimple, switching, onChange, onDelete }: Props) {
+export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, onSwitchSimple, switching, onChange, onAddAttachment, onDelete }: Props) {
   const [mode, setMode] = useState<"form" | "json">("form")
 
   const workflowId = node.type.startsWith("workflow:") ? node.type.slice("workflow:".length) : undefined
@@ -173,6 +174,10 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
   const inputIsObject = chosenInput === undefined || (typeof chosenInput === "object" && chosenInput !== null && !Array.isArray(chosenInput))
 
   const isRunAutomation = node.type === "run_automation"
+  const typeInfo = nodeInfo.get(node.type)
+  const isAttachment = Boolean(typeInfo?.attachment_kind)
+  const isNewInventory = node.type === "inventory_sync" && node.parameters?.source === undefined && node.parameters?.mapping === undefined
+  const ports = node.type === "inventory_sync" && !isNewInventory ? [] : typeInfo?.attachment_ports ?? []
   const isJsonNode = node.type === "json"
   const isCodeNode = node.type === "code"
   const childId = isRunAutomation && typeof node.parameters?.automation_id === "string" ? (node.parameters.automation_id as string) : undefined
@@ -187,7 +192,13 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
     if (workflow.isLoading) note = "Loading the workflow's input…"
     else if (!schema) note = "This workflow has no known input type; edit its settings as JSON."
   } else {
-    schema = nodeInfo.get(node.type)?.parameters ?? null
+    schema = typeInfo?.parameters ?? null
+    if (schema && node.type === "inventory_sync") {
+      const { source, mapping, validation, credential, allow_create, ...properties } = schema.properties
+      schema = { ...schema, properties: isNewInventory
+        ? { ...properties, allow_create }
+        : { ...properties, source, mapping, validation, credential } }
+    }
     if (!schema && node.type !== "trigger") note = "This node has no settings schema; edit its settings as JSON."
   }
 
@@ -233,6 +244,27 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         <Label size="small" weight="plus">Type</Label>
         <Text size="small" className="text-ui-fg-subtle" style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" }}>{node.type}</Text>
       </div>
+
+      {ports.map((port) => {
+        const attached = graph.attachments?.filter((wire) => wire.target === node.id && wire.port === port.id) ?? []
+        const choices = [...nodeInfo.values()].filter((entry) => entry.attachment_kind === port.kind)
+        const full = port.max !== undefined && attached.length >= port.max
+        return (
+          <div key={port.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <Label size="small" weight="plus">{port.label}{port.min > 0 ? " *" : ""}</Label>
+            {attached.map(({ source }) => <Text key={source} size="small" className="text-ui-fg-subtle">{graph.nodes.find((child) => child.id === source)?.name}</Text>)}
+            {onAddAttachment && !full && choices.length > 0 && (
+              <Select size="small" value="" onValueChange={(value) => {
+                const choice = choices.find((entry) => entry.type === value)
+                if (choice) onAddAttachment(port.id, choice)
+              }}>
+                <Select.Trigger aria-label={`Add attachment to ${port.label}`}><Select.Value placeholder={`+ Add ${port.label.toLowerCase()}`} /></Select.Trigger>
+                <Select.Content>{choices.map((entry) => <Select.Item key={entry.type} value={entry.type}>{entry.label}</Select.Item>)}</Select.Content>
+              </Select>
+            )}
+          </div>
+        )
+      })}
 
       {node.type !== "trigger" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -341,12 +373,12 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
 
           <Text size="xsmall" className="text-ui-fg-muted">
             <i>fx</i> turns a value into an expression. Type <code>{"{{ "}</code> and use the suggestions;
-            Ctrl+Space opens them. <code>$json</code> is the previous node's output.
+            Ctrl+Space opens them. <code>$json</code> is {isAttachment ? "the input supplied by the cluster root" : "the previous node’s output"}.
           </Text>
         </div>
       )}
 
-      {node.type !== "trigger" && automationId && !nodeInfo.get(node.type)?.durable_only && (nodeInfo.get(node.type)?.outputs?.length ?? 1) <= 1 && !nodeInfo.get(node.type)?.outputs_from && (
+      {!isAttachment && node.type !== "trigger" && automationId && !nodeInfo.get(node.type)?.durable_only && (nodeInfo.get(node.type)?.outputs?.length ?? 1) <= 1 && !nodeInfo.get(node.type)?.outputs_from && (
         <NodeData
           node={node}
           automationId={automationId}
@@ -355,7 +387,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         />
       )}
 
-      {!["trigger", "loop", "loop_end"].includes(node.type) && (
+      {!isAttachment && !["trigger", "loop", "loop_end"].includes(node.type) && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <Label size="small" weight="plus">If this node fails</Label>
           <select
@@ -377,7 +409,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         </div>
       )}
 
-      {durable && node.type !== "trigger" && (
+      {!isAttachment && durable && node.type !== "trigger" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <Label size="small" weight="plus">Options (durable)</Label>
           {OPTIONS.map((o) => (

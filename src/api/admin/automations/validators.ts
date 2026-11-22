@@ -29,6 +29,11 @@ const AutomationConnection = z.object({
 const AutomationGraph = z.object({
   nodes: z.array(AutomationNode).max(200),
   connections: z.array(AutomationConnection).max(1000),
+  attachments: z.array(z.object({
+    source: z.string().min(1),
+    target: z.string().min(1),
+    port: z.string().min(1),
+  })).max(200).optional(),
 })
 
 const TriggerConfig = z.discriminatedUnion("type", [

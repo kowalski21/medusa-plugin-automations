@@ -22,6 +22,28 @@ export function loopScopes(graph: AutomationGraph): {
   const bodies = new Map<string, AutomationGraph>()
   const owned = new Map<string, string>()
   const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+  const childIds = new Set(graph.attachments?.map(({ source }) => source))
+  const includeAttachments = (scope: AutomationGraph): AutomationGraph => {
+    if (!graph.attachments?.length) return scope
+    const ids = new Set(scope.nodes.map(({ id }) => id))
+    const children = new Map<string, string[]>()
+    for (const { source, target } of graph.attachments) {
+      const sources = children.get(target) ?? []
+      sources.push(source)
+      children.set(target, sources)
+    }
+    const queue = [...ids]
+    for (let i = 0; i < queue.length; i++) {
+      for (const child of children.get(queue[i]) ?? []) {
+        if (ids.has(child)) continue
+        ids.add(child)
+        queue.push(child)
+        const node = byId.get(child)
+        if (node) scope.nodes.push(node)
+      }
+    }
+    return { ...scope, attachments: graph.attachments.filter(({ source, target }) => ids.has(source) && ids.has(target)) }
+  }
   const trigger = graph.nodes.find((node) => node.type === "trigger")
   for (const loop of graph.nodes.filter((node) => node.type === "loop")) {
     const entries = graph.connections.filter((wire) => wire.source === loop.id && wire.output === "loop")
@@ -80,22 +102,22 @@ export function loopScopes(graph: AutomationGraph): {
       }
     }
     if ([...body].some((id) => !reachesEnd.has(id))) errors.push(`Every path in loop "${loop.name}" must reach Loop end`)
-    if (trigger) bodies.set(loop.id, {
+    if (trigger) bodies.set(loop.id, includeAttachments({
       nodes: [trigger, ...graph.nodes.filter((node) => body.has(node.id))],
       connections: [
         ...entries.map((wire) => ({ source: trigger.id, target: wire.target })),
         ...graph.connections.filter((wire) => body.has(wire.source) && body.has(wire.target)),
       ],
-    })
+    }))
   }
   for (const node of graph.nodes) {
     if (node.type === "loop_end" && !owned.has(node.id)) errors.push(`Loop end "${node.name}" must belong to a loop body`)
   }
   return {
     errors, bodies,
-    parent: {
-      nodes: graph.nodes.filter((node) => !owned.has(node.id)),
+    parent: includeAttachments({
+      nodes: graph.nodes.filter((node) => !owned.has(node.id) && !childIds.has(node.id)),
       connections: graph.connections.filter((wire) => !owned.has(wire.source) && !owned.has(wire.target)),
-    },
+    }),
   }
 }

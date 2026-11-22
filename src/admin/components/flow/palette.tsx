@@ -53,7 +53,7 @@ export function Palette({ nodeTypes, workflows, onAdd }: Props) {
   const core = useMemo(
     () =>
       nodeTypes
-        .filter((n) => n.type !== "trigger")
+        .filter((n) => n.type !== "trigger" && !n.attachment_kind)
         .map((n) => ({ type: n.type, label: n.label, description: n.description }))
         .filter((item) => matches(item)),
     [nodeTypes, q]

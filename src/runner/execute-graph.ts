@@ -10,6 +10,7 @@ import {
   NodeRun,
 } from "../types"
 import { buildExpressionContext, continuesOnError, errorContinuation, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
+import { attachmentRunner } from "./attachments"
 import { TRIGGER_NODE_TYPE, validateGraph } from "./validate-graph"
 
 export type ExecuteGraphInput = {
@@ -234,6 +235,11 @@ export async function executeGraph({
         state: states.get(node.id),
         signal: controller.signal,
         credentials: session,
+        runAttachments: attachmentRunner({
+          graph, parentId: node.id, automation, trigger, runId, now, outputsByName, session,
+          container, limits: expressionLimits, signal: controller.signal,
+          log: (entry) => { nodeRuns.push(entry) },
+        }),
         ...(inputs ? { inputs } : {}),
       })
 
@@ -336,7 +342,12 @@ function replayRun(
   }
 
   const replayed: NodeRun[] = []
+  let attachments: NodeRun[] = []
   for (const item of recorded.slice(0, -1)) {
+    if (item.parent_node_id) {
+      attachments.push(item)
+      continue
+    }
     const entry = queue.shift()
     if (item.status !== "success" || !entry || entry.node.id !== item.node_id) {
       return "The recorded run does not match its graph, so it cannot be resumed. Run it again from the start"
@@ -346,7 +357,8 @@ function replayRun(
     }
 
     outputsByName[entry.node.name] = item.output
-    replayed.push({ ...item, reused: true })
+    replayed.push(...attachments.map((entry) => ({ ...entry, reused: true })), { ...item, reused: true })
+    attachments = []
 
     const branch = item.branch ?? "main"
     for (const connection of graph.connections) {
@@ -371,6 +383,7 @@ function loopBodySize(graph: AutomationGraph, loopId: string): number {
     if (id === loopId || seen.has(id)) continue
     seen.add(id)
     queue.push(...graph.connections.filter((c) => c.source === id).map((c) => c.target))
+    queue.push(...(graph.attachments ?? []).filter(({ target }) => target === id).map(({ source }) => source))
   }
   return seen.size
 }

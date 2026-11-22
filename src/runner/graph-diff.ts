@@ -31,8 +31,12 @@ export function diffGraphs(from: AutomationGraph | null, to: AutomationGraph): G
   const before = new Map((from?.nodes ?? []).map((n) => [n.id, n]))
   const after = new Map(to.nodes.map((n) => [n.id, n]))
 
-  const connectionsBefore = new Set((from?.connections ?? []).map(connectionKey))
-  const connectionsAfter = new Set(to.connections.map(connectionKey))
+  const edgeKeys = (graph: AutomationGraph | null) => new Set([
+    ...(graph?.connections ?? []).map(connectionKey),
+    ...(graph?.attachments ?? []).map(({ source, target, port }) => JSON.stringify([source, target, port])),
+  ])
+  const connectionsBefore = edgeKeys(from)
+  const connectionsAfter = edgeKeys(to)
 
   return {
     added_nodes: to.nodes.filter((n) => !before.has(n.id)).map((n) => n.name),
