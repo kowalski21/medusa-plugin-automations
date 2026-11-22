@@ -1,13 +1,22 @@
-import { S3Client } from "@aws-sdk/client-s3"
+import { GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3"
 import { Upload } from "@aws-sdk/lib-storage"
-import { createReadStream, promises as fs } from "node:fs"
-import { isAbsolute, relative, resolve } from "node:path"
+import { createReadStream, createWriteStream, promises as fs } from "node:fs"
+import { isAbsolute, posix, relative, resolve } from "node:path"
 import { MedusaError } from "@medusajs/framework/utils"
 import { s3ClientConfig } from "../../s3-connection"
 import type { NodeDefinition } from "../registry"
-import { postgresBackupTempDirectory } from "./postgres-backup"
+import { BACKUP_DIRECTORY, createArtifactDirectory } from "./file-artifacts"
+import { Readable, Transform } from "node:stream"
+import { pipeline } from "node:stream/promises"
 
-type S3UploadParameters = {
+const OPERATIONS = ["upload", "list", "metadata", "download"] as const
+const OPERATION_LABELS = { upload: "Upload", list: "List", metadata: "Get metadata", download: "Download" }
+type S3Parameters = {
+  operation?: typeof OPERATIONS[number]
+  prefix?: string
+  continuation_token?: string
+  limit?: number
+  max_download_mb?: number
   credential?: string
   bucket?: string
   key?: string
@@ -22,6 +31,8 @@ const DEFAULT_TIMEOUT_MS = 300_000
 const MAX_TIMEOUT_MS = 3_600_000
 const MAX_INLINE_BYTES = 10 * 1024 * 1024
 const MAX_FILE_BYTES = 100 * 1024 * 1024 * 1024
+const DEFAULT_DOWNLOAD_MB = 1024
+const MAX_DOWNLOAD_MB = 10240
 const MIN_PART_SIZE = 5 * 1024 * 1024
 
 function isWithin(parent: string, child: string) {
@@ -29,49 +40,65 @@ function isWithin(parent: string, child: string) {
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
 }
 
-export const s3UploadNode: NodeDefinition<S3UploadParameters> = {
+export const s3UploadNode: NodeDefinition<S3Parameters> = {
   type: "s3_upload",
-  label: "S3-compatible upload",
-  description: "Streams a file to AWS S3 or an S3-compatible storage service.",
+  label: "S3 storage",
+  description: "Upload, list, inspect, or download objects in S3-compatible storage.",
   simpleOnly: true,
   parameters: {
     type: "object",
     required: ["credential", "bucket"],
     properties: {
+      operation: {
+        type: "string", title: "Operation", enum: [...OPERATIONS], default: "upload", "x-show-default": true,
+        "x-enum-labels": OPERATION_LABELS,
+      },
       credential: {
         type: "string",
         "x-credential": true,
         "x-credential-type": "s3",
         description: "Select an S3 account under Automations > More > Credentials. Endpoint, region, keys, and path-style setting come from that account.",
       },
-      bucket: { type: "string", description: "Destination bucket." },
+      bucket: { type: "string", description: "Bucket to use for this operation." },
       key: {
         type: "string",
-        description: "Object key. Defaults to the incoming filename; uploading the same key replaces the existing object.",
+        "x-operations": ["upload", "metadata", "download"],
+        "x-show-for-operations": ["metadata", "download"],
+        description: "Object key. Metadata and download can also use the incoming key. Upload defaults to the incoming filename.",
       },
+      prefix: { type: "string", "x-operations": ["list"], description: "Only list objects with this key prefix." },
+      continuation_token: { type: "string", "x-operations": ["list"], description: "Token returned by the previous list page." },
+      limit: { type: "number", "x-operations": ["list"], description: "Objects per page, from 1 to 1000. Defaults to 100." },
+      max_download_mb: { type: "number", "x-operations": ["download"], description: "Local download limit in MiB. Defaults to 1024; maximum 10240." },
       file_path: {
+        "x-operations": ["upload"],
         type: "string",
-        description: "Absolute path to a temporary PostgreSQL backup artifact. Leave empty to use the incoming file_path.",
+        description: "Path to a temporary artifact from PostgreSQL backup or S3 Download. Leave empty to use the incoming file_path.",
       },
       content: {
+        "x-operations": ["upload"],
         type: "string",
         description: `Optional inline text or base64 content (up to ${MAX_INLINE_BYTES / 1024 / 1024} MB). Overrides file_path.`,
       },
-      content_encoding: { type: "string", enum: ["utf8", "base64"], description: "Encoding for inline content. Defaults to utf8." },
-      content_type: { type: "string", description: "Object MIME type. Defaults to the incoming mime_type or application/octet-stream." },
-      timeout_ms: { type: "number", description: `Upload timeout in milliseconds. Defaults to ${DEFAULT_TIMEOUT_MS}; maximum ${MAX_TIMEOUT_MS}.` },
+      content_encoding: { "x-operations": ["upload"], type: "string", enum: ["utf8", "base64"], description: "Encoding for inline content. Defaults to utf8." },
+      content_type: { "x-operations": ["upload"], type: "string", description: "Object MIME type. Defaults to the incoming mime_type or application/octet-stream." },
+      timeout_ms: { type: "number", description: `Operation timeout in milliseconds. Defaults to ${DEFAULT_TIMEOUT_MS}; maximum ${MAX_TIMEOUT_MS}.` },
     },
   },
-  check: ({ credential, bucket, key, file_path, content, timeout_ms }) => {
+  check: (parameters) => {
+    const { credential, bucket, key, content, file_path, operation = "upload" } = parameters
     const problems: string[] = []
     if (!credential?.trim()) problems.push("parameters.credential is required")
     if (!bucket?.trim()) problems.push("parameters.bucket is required")
-    if (file_path && content !== undefined) problems.push("Set either parameters.file_path or parameters.content, not both")
-    if (typeof timeout_ms === "number" && (!Number.isInteger(timeout_ms) || timeout_ms < 1 || timeout_ms > MAX_TIMEOUT_MS)) {
-      problems.push(`parameters.timeout_ms must be a whole number from 1 to ${MAX_TIMEOUT_MS}`)
-    }
-    if (key !== undefined && (!key.trim() || Buffer.byteLength(key, "utf8") > 1024)) {
+    if (operation === "upload" && file_path && content !== undefined) problems.push("Set either parameters.file_path or parameters.content, not both")
+    if (operation !== "list" && typeof key === "string" && !key.startsWith("=") && !validKey(key)) {
       problems.push("parameters.key must contain 1 to 1024 UTF-8 bytes")
+    }
+    for (const [name, max] of [["timeout_ms", MAX_TIMEOUT_MS], ["limit", 1000], ["max_download_mb", MAX_DOWNLOAD_MB]] as const) {
+      const value = parameters[name]
+      if (typeof value === "number" && (!Number.isInteger(value) || value < 1 || value > max)) {
+        problems.push(`parameters.${name} must be a whole number from 1 to ${max}`)
+      }
     }
     return problems
   },
@@ -84,10 +111,16 @@ export const s3UploadNode: NodeDefinition<S3UploadParameters> = {
     const connection = s3ClientConfig(credential)
 
     const incoming = input && typeof input === "object" ? input as Record<string, unknown> : {}
+    const operation = parameters.operation ?? "upload"
+    if (!OPERATIONS.includes(operation)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Unknown S3 operation")
+    if (operation !== "upload") {
+      return readObject(operation, parameters, incoming, connection, signal)
+    }
+
     const hasContent = typeof parameters.content === "string"
     const filePath = parameters.file_path?.trim() || (typeof incoming.file_path === "string" ? incoming.file_path : "")
     if (!hasContent && !filePath) {
-      throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: provide content or connect a PostgreSQL backup node")
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: provide content or connect a node that produces a temporary file")
     }
 
     let body: Buffer | ReturnType<typeof createReadStream>
@@ -105,11 +138,11 @@ export const s3UploadNode: NodeDefinition<S3UploadParameters> = {
         throw new MedusaError(MedusaError.Types.INVALID_DATA, `s3_upload: inline content cannot exceed ${MAX_INLINE_BYTES / 1024 / 1024} MB`)
       }
     } else {
-      if (!isAbsolute(filePath)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: file_path must be an absolute path from a PostgreSQL backup node")
-      const backupRoot = await fs.realpath(postgresBackupTempDirectory).catch(() => "")
+      if (!isAbsolute(filePath)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: file_path must be an absolute path to a managed temporary artifact")
+      const backupRoot = await fs.realpath(BACKUP_DIRECTORY).catch(() => "")
       const actualPath = await fs.realpath(filePath).catch(() => "")
       if (!backupRoot || !actualPath || !isWithin(backupRoot, actualPath)) {
-        throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "s3_upload: file_path must point to a PostgreSQL backup artifact in the automation backup directory")
+        throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "s3_upload: file_path must point to a managed automation artifact")
       }
       const stat = await fs.stat(actualPath)
       if (!stat.isFile()) throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: file_path must point to a regular file")
@@ -122,7 +155,7 @@ export const s3UploadNode: NodeDefinition<S3UploadParameters> = {
     const filename = parameters.key?.trim()
       || (typeof incoming.filename === "string" ? incoming.filename : "")
       || (uploadFilePath ? uploadFilePath.split(/[\\/]/).pop()! : "upload.bin")
-    if (!filename || Buffer.byteLength(filename, "utf8") > 1024) {
+    if (!validKey(filename)) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: object key must contain 1 to 1024 UTF-8 bytes")
     }
     const contentType = parameters.content_type?.trim()
@@ -149,6 +182,7 @@ export const s3UploadNode: NodeDefinition<S3UploadParameters> = {
     }, timeoutMs)
     timeout.unref?.()
     const onAbort = () => { void upload.abort() }
+    if (signal?.aborted) onAbort()
     signal?.addEventListener("abort", onAbort, { once: true })
     try {
       const result = await upload.done()
@@ -177,4 +211,111 @@ export const s3UploadNode: NodeDefinition<S3UploadParameters> = {
       client.destroy()
     }
   },
+}
+
+function validKey(key: string) {
+  return Boolean(key.trim()) && Buffer.byteLength(key, "utf8") <= 1024
+}
+
+function wholeNumber(value: number | undefined, fallback: number, max: number, field: string) {
+  if (value === undefined) return fallback
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new MedusaError(MedusaError.Types.INVALID_DATA, `${field} must be a whole number from 1 to ${max}`)
+  }
+  return value
+}
+
+async function readObject(
+  operation: Exclude<S3Parameters["operation"], "upload" | undefined>,
+  parameters: S3Parameters,
+  incoming: Record<string, unknown>,
+  connection: ReturnType<typeof s3ClientConfig>,
+  signal?: AbortSignal,
+) {
+  const bucket = parameters.bucket!.trim()
+  const timeout = AbortSignal.timeout(wholeNumber(parameters.timeout_ms, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, "timeout_ms"))
+  const abortSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const client = new S3Client(connection)
+  try {
+    if (operation === "list") {
+      const page = await client.send(new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: parameters.prefix,
+        ContinuationToken: parameters.continuation_token,
+        MaxKeys: wholeNumber(parameters.limit, 100, 1000, "limit"),
+      }), { abortSignal })
+      return { output: {
+        bucket,
+        objects: (page.Contents ?? []).map((object) => ({
+          key: object.Key,
+          size_bytes: object.Size ?? null,
+          etag: object.ETag ?? null,
+          last_modified: object.LastModified?.toISOString() ?? null,
+          storage_class: object.StorageClass ?? null,
+        })),
+        truncated: page.IsTruncated ?? false,
+        next_continuation_token: page.NextContinuationToken ?? null,
+      } }
+    }
+    const key = parameters.key ?? (typeof incoming.key === "string" ? incoming.key : "")
+    if (!validKey(key)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Set an object key or pass an incoming key")
+    const request = { Bucket: bucket, Key: key }
+    if (operation === "metadata") {
+      const object = await client.send(new HeadObjectCommand(request), { abortSignal })
+      return { output: { bucket, key, ...objectMetadata(object) } }
+    }
+
+    const maxMb = wholeNumber(parameters.max_download_mb, DEFAULT_DOWNLOAD_MB, MAX_DOWNLOAD_MB, "max_download_mb")
+    const maxBytes = maxMb * 1024 * 1024
+    const object = await client.send(new GetObjectCommand(request), { abortSignal })
+    const body = object.Body
+    if (!(body instanceof Readable)) throw new Error("S3 did not return a readable object body")
+    let directory: string | undefined
+    let size = 0
+    const tooLarge = () => new MedusaError(MedusaError.Types.INVALID_DATA, `Object exceeds the ${maxMb} MiB download limit`)
+    try {
+      if ((object.ContentLength ?? 0) > maxBytes) throw tooLarge()
+      directory = await createArtifactDirectory()
+      const filePath = resolve(directory, "object")
+      const countBytes = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          size += chunk.length
+          if (size > maxBytes) done(tooLarge())
+          else done(null, chunk)
+        },
+      })
+      await pipeline(body, countBytes, createWriteStream(filePath, { flags: "wx", mode: 0o600 }), { signal: abortSignal })
+      return { output: {
+        bucket, key, ...objectMetadata(object),
+        file_path: filePath,
+        filename: posix.basename(key) || "download",
+        size_bytes: size,
+      } }
+    } catch (error) {
+      if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined)
+      throw error
+    } finally {
+      body.destroy()
+    }
+  } finally {
+    client.destroy()
+  }
+}
+
+function objectMetadata(object: {
+  ContentLength?: number
+  ContentType?: string
+  ETag?: string
+  LastModified?: Date
+  VersionId?: string
+  Metadata?: Record<string, string>
+}) {
+  return {
+    size_bytes: object.ContentLength ?? null,
+    mime_type: object.ContentType ?? null,
+    etag: object.ETag ?? null,
+    last_modified: object.LastModified?.toISOString() ?? null,
+    version_id: object.VersionId ?? null,
+    metadata: object.Metadata ?? {},
+  }
 }

@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process"
 import { createWriteStream, promises as fs } from "node:fs"
-import { tmpdir } from "node:os"
-import { basename, join, resolve } from "node:path"
+import { basename, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { finished } from "node:stream/promises"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import type { NodeDefinition } from "../registry"
+import { BACKUP_DIRECTORY, createArtifactDirectory } from "./file-artifacts"
 
 type BackupParameters = {
   pg_dump_path?: string
@@ -13,7 +13,6 @@ type BackupParameters = {
   max_size_mb?: number
 }
 
-const BACKUP_DIRECTORY = join(tmpdir(), "medusa-automation-backups")
 const DEFAULT_TIMEOUT_MS = 300_000
 const MAX_TIMEOUT_MS = 3_600_000
 const DEFAULT_MAX_SIZE_MB = 10_240
@@ -54,21 +53,6 @@ function pgDumpEnvironment(databaseUrl: string, projectConfig: DatabaseConnectio
   else if (projectConfig?.databaseDriverOptions?.ssl) env.PGSSLMODE = "require"
 
   return env
-}
-
-async function removeExpiredBackups() {
-  await fs.mkdir(BACKUP_DIRECTORY, { recursive: true, mode: 0o700 })
-  const expireBefore = Date.now() - 24 * 60 * 60 * 1000
-  for (const entry of await fs.readdir(BACKUP_DIRECTORY, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith("backup-")) continue
-    const path = join(BACKUP_DIRECTORY, entry.name)
-    try {
-      const info = await fs.stat(path)
-      if (info.mtimeMs < expireBefore) await fs.rm(path, { recursive: true, force: true })
-    } catch {
-      // A concurrently uploaded backup may already have been removed.
-    }
-  }
 }
 
 function dumpDatabase(args: {
@@ -187,9 +171,7 @@ export const postgresBackupNode: NodeDefinition<BackupParameters> = {
     const timeoutMs = Math.min(Math.max(Math.trunc(Number(parameters.timeout_ms)) || DEFAULT_TIMEOUT_MS, 1), MAX_TIMEOUT_MS)
     const maxSizeMb = Math.min(Math.max(Math.trunc(Number(parameters.max_size_mb)) || DEFAULT_MAX_SIZE_MB, 1), MAX_SIZE_MB)
     const maxBytes = maxSizeMb * 1024 * 1024
-    await removeExpiredBackups()
-
-    const directory = await fs.mkdtemp(join(BACKUP_DIRECTORY, "backup-"))
+    const directory = await createArtifactDirectory()
     const filePath = resolve(directory, "database.dump")
     const filename = `postgres-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.dump`
     const bytes = await dumpDatabase({

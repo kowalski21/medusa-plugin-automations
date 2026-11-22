@@ -1,5 +1,7 @@
 import { aggregateNode, compareDatasetsNode, filterNode, limitNode, removeDuplicatesNode, sortNode, splitOutNode } from "./builtin/data"
 import { cryptoNode } from "./builtin/crypto"
+import { extractFromFileNode } from "./builtin/extract-from-file"
+import { compressionNode } from "./builtin/compression"
 import { csvNode } from "./builtin/csv"
 import { codeNode } from "./builtin/code"
 import { dateTimeNode } from "./builtin/date-time"
@@ -64,6 +66,8 @@ registerNode(approvalNode)
 registerNode(dateTimeNode)
 registerNode(cryptoNode)
 registerNode(csvNode)
+registerNode(compressionNode)
+registerNode(extractFromFileNode)
 registerNode(codeNode)
 registerNode(postgresQueryNode)
 registerNode(postgresBackupNode)

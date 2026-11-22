@@ -263,6 +263,7 @@ export function Field({ schema, definitions, value, onChange, label, required, d
   const description = typeof shape.description === "string" ? shape.description : undefined
   const scalar = kind === "string" || kind === "number" || kind === "boolean" || kind === "enum" || kind === "any"
   const expression = scalar && isExpression(value)
+  const shownValue = shape["x-show-default"] && value === undefined ? shape.default : value
 
   const heading = label ? (
     <Text size="small" weight="plus" style={{ marginBottom: 4 }}>
@@ -341,14 +342,14 @@ export function Field({ schema, definitions, value, onChange, label, required, d
           <Row fx={fx}>
             <Select
               size="small"
-              value={value === undefined ? NONE : JSON.stringify(value)}
+              value={shownValue === undefined ? NONE : JSON.stringify(shownValue)}
               onValueChange={(next) => onChange(next === NONE ? undefined : JSON.parse(next))}
             >
               <Select.Trigger><Select.Value placeholder="Choose" /></Select.Trigger>
               <Select.Content>
                 {!required && <Select.Item value={NONE}>—</Select.Item>}
                 {options.map((option) => (
-                  <Select.Item key={JSON.stringify(option)} value={JSON.stringify(option)}>{String(option)}</Select.Item>
+                  <Select.Item key={JSON.stringify(option)} value={JSON.stringify(option)}>{shape["x-enum-labels"]?.[String(option)] ?? String(option)}</Select.Item>
                 ))}
               </Select.Content>
             </Select>
@@ -458,12 +459,19 @@ function ObjectFields({ schema, definitions, value, onChange, depth }: GroupProp
   // Fields picked from "Add field" stay on screen even while empty: a number starts with no
   // value, and a field with no value would otherwise count as not added.
   const [added, setAdded] = useState<string[]>([])
-  const shown = Object.keys(properties).filter(
-    (name) => required.has(name) || value[name] !== undefined || added.includes(name)
-  )
+  const operation = value.operation ?? properties.operation?.default
+  const active = Object.keys(properties).filter((name) => {
+    const operations = properties[name]["x-operations"]
+    return !Array.isArray(operations) || isExpression(operation) || operations.includes(operation)
+  })
+  const shown = active.filter((name) => {
+    const field = properties[name]
+    return required.has(name) || value[name] !== undefined || added.includes(name)
+      || field["x-show-default"] === true || field["x-show-for-operations"]?.includes(operation)
+  })
   const unknown = Object.keys(value).filter((name) => !(name in properties))
   // older settings that are kept working are not offered for new use
-  const remaining = Object.keys(properties).filter((name) => !shown.includes(name) && !properties[name].deprecated)
+  const remaining = active.filter((name) => !shown.includes(name) && !properties[name].deprecated)
 
   const set = (name: string, next: unknown) => {
     const copy = { ...value }
@@ -478,7 +486,7 @@ function ObjectFields({ schema, definitions, value, onChange, depth }: GroupProp
         <div key={name} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <Field
-              label={name}
+              label={properties[name].title ?? name}
               required={required.has(name)}
               schema={properties[name]}
               definitions={definitions}
@@ -487,7 +495,7 @@ function ObjectFields({ schema, definitions, value, onChange, depth }: GroupProp
               depth={depth}
             />
           </div>
-          {!required.has(name) && (
+          {!required.has(name) && !properties[name]["x-show-default"] && !properties[name]["x-show-for-operations"]?.includes(operation) && (
             <Remove
               label={`Remove ${name}`}
               onClick={() => {

@@ -33,7 +33,7 @@ export const fileUploadNode: NodeDefinition<FileUploadParameters> = {
     properties: {
       file_path: {
         type: "string",
-        description: "Absolute path to a temporary artifact from PostgreSQL backup. Leave empty to use the incoming file_path.",
+        description: "Absolute path to a temporary artifact from PostgreSQL backup or S3 Download. Leave empty to use the incoming file_path.",
       },
       content: {
         type: "string",
@@ -59,7 +59,7 @@ export const fileUploadNode: NodeDefinition<FileUploadParameters> = {
     const filePath = parameters.file_path?.trim() || (typeof incoming.file_path === "string" ? incoming.file_path : "")
     const hasContent = typeof parameters.content === "string"
     if (!filePath && !hasContent) {
-      throw new MedusaError(MedusaError.Types.INVALID_DATA, "file_upload: provide content or connect a PostgreSQL backup node")
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "file_upload: provide content or connect a node that produces a temporary file")
     }
     if (filePath && !withinBackupDirectory(filePath)) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "file_upload: file_path must point to an artifact in the automation backup directory")

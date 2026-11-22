@@ -75,7 +75,7 @@ const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
   if (type.startsWith("inventory_")) return "data"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
-  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
+  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "compression", "extract_from_file", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload", "s3_upload"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"
@@ -119,6 +119,8 @@ const iconFor = (type: string): ReactNode => {
   if (type === "respond_to_webhook") return <ChatBubble />
   if (type === "approval") return <CheckCircle />
   if (type === "http_request") return <GlobeEurope />
+  if (type === "compression") return <Layers3 />
+  if (type === "extract_from_file") return <ListBullet />
   if (type === "code") return <CodeBranch />
   if (type === "postgres_query") return <CircleStack />
   if (type === "postgres_backup") return <CircleStack />
@@ -143,10 +145,17 @@ export function describeNode(node: AutomationNode): string | null {
       return typeof p.maximum === "number" ? `Maximum ${p.maximum}` : null
     case "code":
       return p.mode === "run_each" ? "run for each item" : "run once with all items"
+    case "compression":
+      return p.operation === "decompress" ? "decompress archive" : "compress files"
+    case "extract_from_file":
+      return p.format === "csv" ? "parse CSV" : p.format === "json" ? "parse JSON" : "detect CSV or JSON"
     case "postgres_query":
       return p.query ? trim(text(p.query).split("\n")[0], 42) : "run SQL against PostgreSQL"
-    case "s3_upload":
-      return p.bucket ? trim(`to ${text(p.bucket)}${p.key ? `/${text(p.key)}` : ""}`, 44) : "upload to S3-compatible storage"
+    case "s3_upload": {
+      const labels: Record<string, string> = { upload: "upload", list: "list", metadata: "metadata", download: "download" }
+      const operation = labels[String(p.operation ?? "upload")] ?? "S3"
+      return trim(p.bucket ? `${operation} · ${text(p.bucket)}${p.key && p.operation !== "list" ? `/${text(p.key)}` : ""}` : operation, 44)
+    }
     case "if":
       return p.condition ? trim(text(p.condition).replace(/^=/, ""), 42) : null
     case "switch":

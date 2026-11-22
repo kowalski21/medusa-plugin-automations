@@ -211,13 +211,22 @@ path is host-local and cannot be passed safely between durable workers or separa
 database backup contains the whole database, so restrict who can edit or run this automation and who can read
 the destination file.
 
-### S3-compatible upload node
+### S3 storage node
 
-The **S3-compatible upload** node streams an incoming PostgreSQL backup artifact to AWS S3 or a compatible
+The **S3 storage** node uses **Upload** by default and streams an incoming PostgreSQL backup artifact to AWS S3 or a compatible
 service such as Cloudflare R2 or MinIO. It uses multipart uploads for large files. Set the bucket and, if
 needed, the object key; by default the incoming filename is used as the key, so uploading the same key replaces
 the existing object. After a successful upload, the local backup artifact is removed. Small inline UTF-8 or
 base64 content is also supported (up to 10 MB).
+
+- **List** returns one page of objects, with optional prefix and page size. Pass
+  `next_continuation_token` to another List call for the next page.
+- **Get metadata** returns the object's size, content type, ETag, last modified time,
+  version ID, and user metadata without downloading its body.
+- **Download** streams the object to a private local file and returns `file_path`, `filename`,
+  and object metadata. The default limit is 1024 MiB. Pass the result to a file upload node
+  on the same host. The temporary artifact cleanup removes old files when a later backup
+  or download allocates an artifact directory.
 
 Create an **S3 account** under *Automations → More → Credentials*. Enter its optional endpoint (blank for AWS
 S3), region, access key ID, secret access key, and path-style setting; select that saved account in the node.
@@ -225,6 +234,26 @@ The optional `allowed_hosts` restriction on the credential applies to its endpoi
 region to `auto`. Custom endpoints accept HTTP to support private MinIO installations; use HTTPS for endpoints
 across an untrusted network. This node is simple-mode only because backup artifacts are local to one host. The
 **Back up PostgreSQL to S3-compatible storage** template connects the backup and upload nodes.
+
+### Compression node
+
+Compress or decompress managed files in a simple automation. Use **Gzip** with
+one file or **ZIP** to bundle up to 100 files. ZIP extraction returns a `files`
+array of managed artifacts. A ZIP with one regular file also exposes its file
+path directly for the next node. For larger bundles, pass `files` to **Split Out**.
+The byte limit applies to the total input and expanded output (1 GiB by default).
+
+Example: **S3 storage (Download) → Compression (Decompress) → Extract From File**.
+
+### Extract From File node
+
+Connect **S3 storage → Download** to **Extract From File** in a simple automation.
+The node reads the incoming managed file (up to 10 MiB of UTF-8), detects CSV or JSON
+from its filename or content type, and passes the parsed data to the next node.
+Choose a format explicitly if your source has no usable filename or content type.
+CSV has a header row by default and returns an array of objects. Turn off headers
+to get arrays of cells, or set a custom delimiter. CSV extraction is capped at
+250,000 cells. JSON returns its parsed value.
 
 ### Duplicate, export, import and templates
 

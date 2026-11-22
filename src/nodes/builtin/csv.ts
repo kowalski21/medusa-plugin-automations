@@ -18,14 +18,19 @@ const fail = (message: string): never => {
 }
 
 /** RFC 4180: quoted fields may hold the delimiter, quotes ("") and line breaks. */
-export function parseCsv(text: string, delimiter: string): string[][] {
+export function parseCsv(text: string, delimiter: string, maxCells = Infinity): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let field = ""
   let quoted = false
   let touched = false
-  const endRow = () => {
+  let cells = 0
+  const endField = () => {
+    if (++cells > maxCells) fail(`at most ${maxCells} cells are allowed`)
     row.push(field)
+  }
+  const endRow = () => {
+    endField()
     if (row.length > 1 || row[0] !== "") rows.push(row)
     if (rows.length > MAX_ITEMS) fail(`at most ${MAX_ITEMS} rows are allowed`)
     row = []
@@ -44,7 +49,7 @@ export function parseCsv(text: string, delimiter: string): string[][] {
       quoted = true
       touched = true
     } else if (char === delimiter) {
-      row.push(field)
+      endField()
       field = ""
       touched = true
     } else if (char === "\n" || char === "\r") {
@@ -55,6 +60,19 @@ export function parseCsv(text: string, delimiter: string): string[][] {
   if (quoted) fail("a quoted field is not closed")
   if (touched || field !== "" || row.length) endRow()
   return rows
+}
+
+export function parseCsvItems(text: string, delimiter: string, header: boolean, maxCells = Infinity) {
+  const rows = parseCsv(text, delimiter, maxCells)
+  if (!header) return rows
+  const [names = [], ...body] = rows
+  if (names.length * body.length > maxCells) fail(`the result exceeds the ${maxCells} cell limit`)
+  const seen = new Set<string>()
+  for (const name of names) {
+    if (name === "" || seen.has(name)) return fail(`column names must be filled in and different; "${name}" is not`)
+    seen.add(name)
+  }
+  return body.map((row) => Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])))
 }
 
 const cell = (value: unknown, delimiter: string): string => {
@@ -91,15 +109,7 @@ export const csvNode: NodeDefinition<CsvParameters> = {
       const text = parameters.text === undefined || parameters.text === null || parameters.text === "" ? input : parameters.text
       if (typeof text !== "string") return fail("parse needs text")
       if (Buffer.byteLength(text, "utf8") > MAX_BYTES) return fail("the text exceeds the 10 MB limit")
-      const rows = parseCsv(text, delimiter)
-      if (!header) return { output: rows, logs: [`parsed ${rows.length} rows`] }
-      const [names = [], ...body] = rows
-      const seen = new Set<string>()
-      for (const name of names) {
-        if (name === "" || seen.has(name)) return fail(`column names must be filled in and different; "${name}" is not`)
-        seen.add(name)
-      }
-      const items = body.map((row) => Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])))
+      const items = parseCsvItems(text, delimiter, header)
       return { output: items, logs: [`parsed ${items.length} rows`] }
     }
 
