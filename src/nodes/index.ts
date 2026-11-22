@@ -11,6 +11,7 @@ import { s3UploadNode } from "./builtin/s3-upload"
 import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
+import { inventorySyncNode } from "./builtin/inventory-sync"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
@@ -41,6 +42,7 @@ registerNode(logNode)
 registerNode(switchNode)
 registerNode(stopNode)
 registerNode(queryDataNode)
+registerNode(inventorySyncNode)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)

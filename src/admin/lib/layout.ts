@@ -3,6 +3,7 @@ import type { AutomationConnection, AutomationGraph } from "../../types"
 /** The node is an icon tile; its name and detail hang below it, outside this box. */
 export const NODE_WIDTH = 72
 export const NODE_HEIGHT = 72
+export const INVENTORY_SYNC_ATTACHMENT_HEIGHT = 96
 /** Room between tiles for the wire and the label under each tile. */
 export const X_GAP = 120
 const Y_GAP = 72
@@ -113,15 +114,16 @@ export function layoutGraph(graph: AutomationGraph): Layout {
     column.forEach((id, row) => order.set(id, row))
   })
 
+  const verticalSpacing = NODE_HEIGHT + Y_GAP + (graph.nodes.some((node) => node.type === "inventory_sync") ? INVENTORY_SYNC_ATTACHMENT_HEIGHT : 0)
   const tallest = Math.max(1, ...columns.map((column) => column?.length ?? 0))
   const positions: Layout["positions"] = {}
   columns.forEach((column, index) => {
     if (!column) return
-    const offset = ((tallest - column.length) * (NODE_HEIGHT + Y_GAP)) / 2
+    const offset = ((tallest - column.length) * verticalSpacing) / 2
     column.forEach((id, row) => {
       positions[id] = {
         x: index * (NODE_WIDTH + X_GAP),
-        y: offset + row * (NODE_HEIGHT + Y_GAP),
+        y: offset + row * verticalSpacing,
       }
     })
   })

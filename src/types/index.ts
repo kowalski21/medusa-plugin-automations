@@ -2,6 +2,8 @@ export const AUTOMATION_MODULE = "automation"
 
 export const RUN_AUTOMATION_WORKFLOW_ID = "run-automation"
 
+export const INVENTORY_SYNC_WORKFLOW_ID = "automation-inventory-sync"
+
 /** Durable automations run as `automation-<id>-v<version>` workflows. */
 export const DURABLE_WORKFLOW_PREFIX = "automation-"
 

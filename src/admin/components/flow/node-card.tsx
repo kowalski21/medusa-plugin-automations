@@ -29,7 +29,7 @@ import type { ReactNode } from "react"
 import { describeTriggers, triggersOf } from "../../../triggers"
 import type { AutomationNode } from "../../../types"
 import type { NodeState } from "../../lib/run-status"
-import { NODE_HEIGHT, NODE_WIDTH } from "../../lib/layout"
+import { INVENTORY_SYNC_ATTACHMENT_HEIGHT, NODE_HEIGHT, NODE_WIDTH } from "../../lib/layout"
 import { Countdown } from "./countdown"
 
 export type CardData = {
@@ -71,6 +71,7 @@ const KIND_STYLE: Record<Kind, { color: string; wash: string }> = {
 
 const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
+  if (type === "inventory_sync") return "data"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
   if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload", "s3_upload"].includes(type)) return "network"
@@ -97,6 +98,7 @@ const iconFor = (type: string): ReactNode => {
   if (type === "switch") return <CodeBranch />
   if (type === "stop") return <XCircle />
   if (type === "query") return <MagnifyingGlass />
+  if (type === "inventory_sync") return <Layers3 />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -129,6 +131,8 @@ export function describeNode(node: AutomationNode): string | null {
   const text = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value))
 
   switch (node.type) {
+    case "inventory_sync":
+      return p.operation === "apply" ? "Apply stock" : p.operation === "preview" || !p.operation ? "Preview stock" : "Preview or apply"
     case "code":
       return p.mode === "run_each" ? "run for each item" : "run once with all items"
     case "postgres_query":
@@ -256,6 +260,8 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
   const style = STATE_STYLE[data.state]
   const kind = KIND_STYLE[kindOf(data.node.type)]
   const isTrigger = data.node.type === "trigger"
+  const isInventorySync = data.node.type === "inventory_sync"
+  const source = (data.node.parameters?.source as { operation?: string } | undefined)?.operation
   const options = data.node.options
   const dimmed = data.state === "skipped" || data.unreachable
   const hasErrors = Boolean(data.errors?.length)
@@ -270,12 +276,13 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
   ].filter(Boolean) as string[]
 
   return (
-    <div style={{ width: NODE_WIDTH, height, position: "relative", opacity: dimmed ? 0.5 : 1 }}>
+    <div style={{ width: NODE_WIDTH, height: height + (isInventorySync ? INVENTORY_SYNC_ATTACHMENT_HEIGHT : 0), position: "relative", opacity: dimmed ? 0.5 : 1 }}>
       <div
         className={data.pulsing ? "automation-pulse" : undefined}
         style={{
           position: "absolute",
-          inset: 0,
+          inset: "0 0 auto",
+          height,
           boxSizing: "border-box",
           // the trigger is rounded on its left: "the flow starts here"
           borderRadius: isTrigger ? "36px 16px 16px 36px" : 16,
@@ -316,10 +323,10 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
         )}
       </div>
 
-      {!isTrigger && <Handle type="target" position={Position.Left} style={port} />}
+      {!isTrigger && <Handle type="target" position={Position.Left} style={{ ...port, top: height / 2 }} />}
 
       {data.outputs.map((output, index) => {
-        const top = outputs === 1 ? "50%" : `${((index + 1) * 100) / (outputs + 1)}%`
+        const top = height * (index + 1) / (outputs + 1)
         return (
           <Handle key={output} id={output} type="source" position={Position.Right} style={{ ...port, top }}>
             {outputs > 1 && (
@@ -380,6 +387,22 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
         {hasErrors && (
           <div style={{ fontSize: 10.5, color: "var(--tag-red-text, #b91c1c)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={data.errors!.join("\n")}>
             {data.errors!.length === 1 ? data.errors![0] : `${data.errors!.length} problems`}
+          </div>
+        )}
+        {isInventorySync && (
+          <div aria-label="Inventory Sync attachments" style={{ marginTop: 4, color: "var(--fg-subtle, #71717a)" }}>
+            <div style={{ height: 8, width: 0, margin: "0 auto", borderLeft: "1px dashed currentColor" }} />
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4, position: "relative" }}>
+              <div aria-hidden style={{ position: "absolute", top: 0, left: "16%", right: "16%", borderTop: "1px dashed currentColor" }} />
+              {[source === "csv" ? "CSV" : source === "erp" ? "ERP" : "Source", "Mapping", "Validation"].map((label) => (
+                <div key={label}>
+                  <div style={{ height: 6, width: 0, margin: "0 auto", borderLeft: "1px dashed currentColor" }} />
+                  <div style={{ padding: "2px 3px", borderRadius: 5, border: "1px solid var(--border-base, #e4e4e7)", background: "var(--bg-base, #fff)", fontSize: 10 }}>
+                    {label}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

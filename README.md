@@ -151,6 +151,32 @@ has a 32 MB isolate heap, a one second execution limit, and 1 MB input and outpu
 JSON-serialisable data; asynchronous code is not supported. Only give automation editing access to people you
 trust to write JavaScript.
 
+### Inventory Sync cluster
+
+Add **Inventory Sync** from the palette and select its root on the canvas to configure the **Source**,
+**Mapping** and **Validation** attachments.
+
+- **Source** accepts CSV text with a header row (paste it, use an expression, or pass it from the
+  previous node) or an ERP GET endpoint returning JSON. For a response such as `{ "items": [...] }`,
+  set **Rows path** to `items`. If the endpoint needs authentication, select a saved ERP credential.
+- **Mapping** defaults to the `sku`, `warehouse` and `quantity` fields. Set a single Medusa stock location
+  ID for the whole feed, or map external warehouse codes to Medusa stock location IDs.
+- **Validation** checks the entire batch before any write. Duplicate targets, unknown SKUs or locations,
+  and invalid quantities go through `rejected` with issue messages. You can cap per-row quantities and
+  opt in to creating missing levels for existing inventory items.
+
+Start with **Preview**. Its `preview` output lists the previous and proposed stocked quantity and
+the planned action for each SKU and location. **Apply** sets absolute stocked quantities through
+Medusa's batch inventory workflow and follows `applied`. Pass the preview's `preview_token` to Apply
+when the imported data must match the reviewed plan. Each run accepts up to 100 rows.
+
+Use a stable **Import ID** such as the ERP's snapshot ID for Apply. Medusa retains the outcome for
+seven days. Within an automation, replaying the same import ID and snapshot in that window sets
+`replayed: true` and returns the original changes without repeating the write. Use a new ID for a
+new snapshot or after correcting a recorded failure. Apply commits the import independently, so
+a later automation step failing leaves the import applied. Deployments that apply overlapping
+imports on multiple workers need a shared Medusa Locking Module provider to serialize them.
+
 ### PostgreSQL query node
 
 The **PostgreSQL query** node uses Medusa's existing Knex connection from the application container. Write SQL
