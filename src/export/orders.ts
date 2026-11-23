@@ -11,7 +11,8 @@ export type OrderExportOptions = {
   maxRows: number
 }
 
-export const ORDER_COLUMNS = ["order_id", "display_id", "created_at", "status", "currency_code", "sku", "item_title", "quantity", "unit_price", "line_subtotal"]
+export const ORDER_COLUMNS = ["order_id", "display_id", "created_at", "status", "currency_code", "sku", "item_title", "quantity", "unit_price",
+  "line_subtotal", "line_discount", "line_tax", "line_total", "order_shipping", "order_discount", "order_tax", "order_total"]
 
 const PAGE_SIZE = 100
 
@@ -28,8 +29,9 @@ const round = (amount: number, currency: string) => {
 
 /**
  * Reads orders a page at a time, oldest first, and writes one row per line item. Amounts are in the
- * currency's major unit. `line_subtotal` is the unit price times the quantity: it leaves out discounts, shipping and tax, which Medusa
- * computes only for a full order retrieval. An order without items gets one row with blank item fields. Returns
+ * currency's major unit and rounded to its decimals. Per line: `line_subtotal` (unit price times quantity),
+ * `line_discount` (before tax), `line_tax` and `line_total` (subtotal minus discount plus tax). Per order, on its
+ * first row only: shipping (before tax), discount, tax and the order total. An order without items gets one row with blank item fields. Returns
  * `{ tooMany: true }` as soon as the rows pass `maxRows`, instead of cutting the export short.
  */
 export async function readOrders(container: MedusaContainer, options: OrderExportOptions) {
@@ -39,24 +41,31 @@ export async function readOrders(container: MedusaContainer, options: OrderExpor
     ...(options.status ? { status: options.status } : {}),
     ...(options.since || options.until ? { created_at: { ...(options.since ? { $gte: options.since } : {}), ...(options.until ? { $lt: options.until } : {}) } } : {}),
   }
+  // Asking for an order-level total is what makes Medusa compute the totals, for the items too.
   const fields = ["id", "display_id", "created_at", "status", "currency_code", ...(options.includeEmail ? ["email"] : []),
-    "items.variant_sku", "items.title", "items.quantity", "items.unit_price"]
+    "total", "tax_total", "discount_subtotal", "shipping_subtotal",
+    "items.variant_sku", "items.title", "items.quantity", "items.unit_price", "items.subtotal", "items.discount_subtotal", "items.tax_total", "items.total"]
   const rows: CatalogRow[] = []
   let orders = 0
   for (let skip = 0; ; skip += PAGE_SIZE) {
     const { data } = await query.graph({ entity: "order", fields, filters, pagination: { skip, take: PAGE_SIZE, order: { created_at: "ASC", id: "ASC" } } })
     for (const order of data as any[]) {
       orders += 1
-      for (const item of order.items?.length ? order.items : [{}]) {
+      const amount = (value: unknown) => value === undefined || value === null ? "" : round(Number(value), order.currency_code)
+      const items = order.items?.length ? order.items : [{}]
+      items.forEach((item: any, index: number) => {
+        // Order-level amounts are on the first row of an order only, so adding up a column never counts them twice.
+        const first = index === 0
         rows.push({
           order_id: order.id, display_id: order.display_id ?? "", created_at: order.created_at ? new Date(order.created_at).toISOString() : "",
           status: order.status ?? "", ...(options.includeEmail ? { email: order.email ?? "" } : {}), currency_code: order.currency_code ?? "",
-          sku: item.variant_sku ?? "", item_title: item.title ?? "", quantity: item.quantity ?? "",
-          unit_price: item.unit_price === undefined || item.unit_price === null ? "" : Number(item.unit_price),
-          line_subtotal: item.unit_price === undefined || item.unit_price === null || item.quantity === undefined ? "" : round(Number(item.unit_price) * Number(item.quantity), order.currency_code),
+          sku: item.variant_sku ?? "", item_title: item.title ?? "", quantity: item.quantity ?? "", unit_price: amount(item.unit_price),
+          line_subtotal: amount(item.subtotal), line_discount: amount(item.discount_subtotal), line_tax: amount(item.tax_total), line_total: amount(item.total),
+          order_shipping: first ? amount(order.shipping_subtotal) : "", order_discount: first ? amount(order.discount_subtotal) : "",
+          order_tax: first ? amount(order.tax_total) : "", order_total: first ? amount(order.total) : "",
         })
-        if (rows.length > options.maxRows) return { tooMany: true as const }
-      }
+      })
+      if (rows.length > options.maxRows) return { tooMany: true as const }
     }
     if (data.length < PAGE_SIZE) break
   }

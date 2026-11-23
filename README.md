@@ -341,19 +341,26 @@ that do not have it.
 ### Order Export
 
 **Order Export** is the second export root. It uses the same **Format** (CSV, JSON) and
-**Destinations** (File Module, S3, HTTP) nodes as Catalog Export, so a flow can swap one root for the
-other. It writes **one row per line item**: `order_id`, `display_id`, `created_at`, `status`,
-`currency_code`, `sku`, `item_title`, `quantity`, `unit_price` and `line_subtotal`, oldest order first.
-Amounts are in the currency's major unit.
+**Destinations** (File Module, S3, HTTP, SFTP) nodes as Catalog Export, so a flow can swap one root for
+the other. It writes **one row per line item**, oldest order first, in the currency's major unit
+rounded to its decimals:
+
+- Order and item: `order_id`, `display_id`, `created_at`, `status`, `currency_code`, `sku`,
+  `item_title`, `quantity`, `unit_price`.
+- Line amounts, as Medusa computes them: `line_subtotal` (unit price times quantity), `line_discount`
+  (the discount before tax), `line_tax` and `line_total`, which is subtotal minus discount plus tax.
+- Order amounts: `order_shipping` (before tax), `order_discount`, `order_tax` and `order_total`. They
+  are on the **first row of each order only** and blank on its other rows, so adding up a column never
+  counts an order twice. `order_total` is the lines plus shipping, with tax included.
 
 - **Created since** (included) and **Created before** (not included) take a date such as `2026-11-01`
   or a timestamp, so back-to-back exports never repeat or skip an order. **Order status** narrows
   it further.
 - **Include customer email** is off by default, because the file leaves Medusa and an email address is
   personal data. It adds an `email` column.
-- `line_subtotal` is the unit price times the quantity, so it leaves out discounts, shipping and tax:
-  Medusa computes those only when it retrieves a whole order. Use it for line-level reporting, not
-  as a ledger.
+- The totals are Medusa's own, the ones the admin shows, so they follow your tax and discount setup. Medusa's
+  `discount_total` includes tax on the discount, so the export uses the amount before tax to keep
+  `line_total` = subtotal - discount + tax. Paid and refunded amounts are not included.
 - As with Catalog Export, it is **rejected, never cut short**, if there are more rows than **Maximum
   rows** (10,000 by default, up to 50,000) or the file is over 10 MB, and nothing is sent. Narrow the
   dates to export a busy period in parts.
