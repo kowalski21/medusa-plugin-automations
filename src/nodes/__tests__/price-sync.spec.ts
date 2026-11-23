@@ -189,3 +189,36 @@ describe("planPriceSync", () => {
     expect(priceKey(row("A", "usd", 1, 10))).not.toBe(priceKey(row("A", "usd", 1)))
   })
 })
+
+describe("planPriceSync for base prices", () => {
+  const base = (rows: ReturnType<typeof row>[]) => ({ price_list_id: null, target: "base" as const, rows })
+  it("updates and adds base prices, sending every base price of the set so none is deleted", async () => {
+    const plan = await planPriceSync(base([row("A", "usd", 95), row("A", "eur", 80), row("B", "usd", 50)]), containerWith())
+    expect(plan.issues).toEqual([])
+    expect(plan.changes.map((c) => [c.sku, c.currency_code, c.action, c.previous_amount])).toEqual([
+      ["A", "usd", "update", 90], ["A", "eur", "create", null], ["B", "usd", "unchanged", 50],
+    ])
+    // The list's own price (100) is ignored: only the base price is compared.
+    expect(plan.write).toMatchObject({ id: null, create_list: null, create: [], update: [] })
+    expect(plan.write.base_price_sets).toEqual([{ id: "ps_A", prices: [
+      { id: "price_A_base", amount: 95, currency_code: "usd", min_quantity: null, max_quantity: null },
+      { amount: 80, currency_code: "eur", min_quantity: null, max_quantity: null },
+    ] }])
+  })
+  it("writes nothing when every price is unchanged", async () => {
+    const plan = await planPriceSync(base([row("A", "usd", 90)]), containerWith())
+    expect(plan.write.base_price_sets).toEqual([])
+  })
+  it("does not need a price list and does not look one up", async () => {
+    expect(await findPriceList(base([]), {} as any)).toEqual({ id: null, issues: [] })
+  })
+})
+
+describe("price_sync parameters for base prices", () => {
+  const check = getNode("price_sync")!.check!
+  it("takes no price list", () => {
+    expect(check({ price_target: "base_prices" } as any)).toEqual([])
+    expect(check({ price_target: "base_prices", price_list_id: "p" } as any)).toEqual(["parameters: base prices take no price list"])
+    expect(check({} as any)).toEqual(["parameters: set a price list ID or a price list title"])
+  })
+})

@@ -19,7 +19,13 @@ export type NewPriceList = { title: string; description: string; status: "draft"
  * with that title is used, and if there is none it is created with the prices. The key is left out when an
  * ID is used, so the snapshot (and the replay fingerprint) of an ID import does not change.
  */
-export type PriceSyncSnapshot = { price_list_id: string | null; price_list?: NewPriceList; rows: PriceRow[] }
+export type PriceSyncSnapshot = {
+  price_list_id: string | null
+  price_list?: NewPriceList
+  /** `base` writes the variants' own prices instead of a list's. Left out for lists, so list snapshots do not change. */
+  target?: "base"
+  rows: PriceRow[]
+}
 
 export type PriceChange = PriceRow & {
   variant_id: string
@@ -37,6 +43,11 @@ export type PriceSyncWrite = {
   create: BatchPriceListPricesWorkflowDTO["create"]
   update: BatchPriceListPricesWorkflowDTO["update"]
   delete: string[]
+  /**
+   * Base prices, per price set. Updating a price set deletes the base prices missing from its list, so each
+   * entry holds every base price the set has (with its ID) plus the new ones.
+   */
+  base_price_sets: { id: string; prices: { id?: string; amount: number; currency_code: string; min_quantity: number | null; max_quantity: number | null }[] }[]
 }
 
 export type PriceSyncPlan = {
@@ -55,7 +66,7 @@ type ExistingPrice = {
   rules_count: number
 }
 
-type VariantPrices = { variant_ids: string[]; prices: ExistingPrice[] }
+type VariantPrices = { variant_ids: string[]; price_set_id: string | null; prices: ExistingPrice[] }
 
 const tier = (price: Pick<PriceRow, "currency_code" | "min_quantity" | "max_quantity">) =>
   [price.currency_code, price.min_quantity ?? null, price.max_quantity ?? null]
@@ -91,8 +102,9 @@ async function loadVariantPrices(skus: string[], priceListId: string | null, con
   const skuByPriceSet = new Map<string, string>()
   for (const variant of data as any[]) {
     if (!variant.sku) continue
-    const entry = bySku.get(variant.sku) ?? { variant_ids: [], prices: [] }
+    const entry = bySku.get(variant.sku) ?? { variant_ids: [], price_set_id: null, prices: [] }
     entry.variant_ids.push(variant.id)
+    entry.price_set_id = variant.price_set?.id ?? null
     entry.prices.push(...(variant.price_set?.prices ?? []).map(toExisting).filter(({ price_list_id }: ExistingPrice) => price_list_id === null))
     bySku.set(variant.sku, entry)
     if (variant.price_set?.id) skuByPriceSet.set(variant.price_set.id, variant.sku)
@@ -141,9 +153,10 @@ export async function currentPrices(rows: PriceRow[], priceListId: string | null
  * match is an issue.
  */
 export async function findPriceList(
-  { price_list_id, price_list }: Pick<PriceSyncSnapshot, "price_list_id" | "price_list">,
+  { price_list_id, price_list, target }: Pick<PriceSyncSnapshot, "price_list_id" | "price_list" | "target">,
   container: MedusaContainer
 ): Promise<{ id: string | null; issues: string[] }> {
+  if (target === "base") return { id: null, issues: [] }
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   if (price_list_id) {
     const { data } = await query.graph({ entity: "price_list", fields: ["id"], filters: { id: price_list_id } })
@@ -164,7 +177,8 @@ export async function planPriceSync(
   const issues: string[] = []
   const create: PriceSyncWrite["create"] = []
   const update: PriceSyncWrite["update"] = []
-  const write: PriceSyncWrite = { id: null, create_list: null, create, update, delete: [] }
+  const write: PriceSyncWrite = { id: null, create_list: null, create, update, delete: [], base_price_sets: [] }
+  const base = snapshot.target === "base"
 
   const list = await findPriceList(snapshot, container)
   if (list.issues.length) return { changes, issues: list.issues, write }
@@ -184,27 +198,47 @@ export async function planPriceSync(
       issues.push(`SKU "${row.sku}": ${variant ? "matches multiple variants" : "variant not found"}`)
       return []
     }
-    const matches = list.id ? sameTier(variant.prices, row, list.id) : []
-    if (matches.length > 1) {
-      issues.push(`SKU "${row.sku}": the price list has ${matches.length} prices for ${row.currency_code.toUpperCase()} in this quantity range`)
+    if (base && !variant.price_set_id) {
+      issues.push(`SKU "${row.sku}": the variant has no price set`)
       return []
     }
-    return [{ row, variant_id: variant.variant_ids[0], existing: matches[0] }]
+    const matches = base ? sameTier(variant.prices, row, null) : list.id ? sameTier(variant.prices, row, list.id) : []
+    if (matches.length > 1) {
+      issues.push(`SKU "${row.sku}": ${base ? "the variant has" : "the price list has"} ${matches.length} prices for ${row.currency_code.toUpperCase()} in this quantity range`)
+      return []
+    }
+    return [{ row, variant_id: variant.variant_ids[0], price_set_id: variant.price_set_id, all: variant.prices, existing: matches[0] }]
   })
   if (issues.length) return { changes, issues, write }
 
-  for (const { row, variant_id, existing } of targets) {
+  const priceSets = new Map<string, PriceSyncWrite["base_price_sets"][number]>()
+  for (const { row, variant_id, price_set_id, all, existing } of targets) {
     const previous = existing?.amount ?? null
     const action = !existing ? "create" : previous === row.amount ? "unchanged" : "update"
     const price = { variant_id, currency_code: row.currency_code, amount: row.amount, min_quantity: row.min_quantity, max_quantity: row.max_quantity }
-    if (action === "create") create.push(price)
-    if (action === "update") update.push({ ...price, id: existing!.id })
+    if (base) {
+      if (action !== "unchanged") {
+        const set = priceSets.get(price_set_id!) ?? { id: price_set_id!, prices: [] }
+        // Every existing base price goes in, so the update keeps the ones this feed does not mention.
+        if (!priceSets.has(price_set_id!)) {
+          set.prices = all.filter(({ price_list_id }) => price_list_id === null).map(({ id, amount, currency_code, min_quantity, max_quantity }) => ({ id, amount, currency_code, min_quantity, max_quantity }))
+          priceSets.set(price_set_id!, set)
+        }
+        const entry = existing ? set.prices.find(({ id }) => id === existing.id)! : null
+        if (entry) entry.amount = row.amount
+        else set.prices.push({ amount: row.amount, currency_code: row.currency_code, min_quantity: row.min_quantity, max_quantity: row.max_quantity })
+      }
+    } else {
+      if (action === "create") create.push(price)
+      if (action === "update") update.push({ ...price, id: existing!.id })
+    }
     changes.push({
       ...row, variant_id, price_id: existing?.id ?? null, previous_amount: previous,
       change_percent: previous ? Math.round(((row.amount - previous) / previous) * 10_000) / 100 : null,
       action,
     })
   }
+  write.base_price_sets = [...priceSets.values()]
   if (!list.id && snapshot.price_list) {
     // The list does not exist yet: it is created with all of its prices in one go.
     write.create_list = { ...snapshot.price_list, prices: [...create] }

@@ -200,9 +200,18 @@ menus to add nodes. Name the list one of two ways:
   (`draft` by default, so the list does not apply to the storefront until you activate it) and
   **New price list description** apply to a list created this way.
 
-Set exactly one of the two. A preview of a list that does not exist yet shows `price_list: "create"`
+Set exactly one of the two, or set **Write prices to** to **Base prices** (see below). A preview of a list that does not exist yet shows `price_list: "create"`
 and every price as a `create`, and Price Delta Limit compares with base prices because the list
 has none. The applied output reports the list's `price_list_id`.
+
+**Base prices.** Set **Write prices to** to *Base prices* to update the variants' own prices instead
+of a list's, with no list ID or title. These prices are live on the storefront as soon as the apply
+finishes, and unlike a list they cannot be undone by deleting or deactivating anything, so put
+**Price Delta Limit** (which then compares with the current base price) and **Price Floor /
+Ceiling** on it and preview first. A row is matched by SKU, currency and quantity range: it
+updates that base price or adds one. Base prices the feed does not mention are kept, as are base
+prices with price rules (a row never replaces one; it adds a plain price beside it). A variant
+without a price set is rejected. The preview shows `price_list: "base_prices"`.
 
 - **Source** takes one **CSV Source** or **ERP JSON Source**, the same nodes Inventory Sync uses.
 - **Mapping** takes one **Price Mapping**. It reads `sku`, `amount` and the currency. Set one

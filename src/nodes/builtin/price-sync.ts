@@ -14,6 +14,7 @@ const invalid = (message: string): never => {
 
 type PriceSyncParameters = {
   operation?: "preview" | "apply"
+  price_target?: "price_list" | "base_prices"
   price_list_id?: string
   price_list_title?: string
   price_list_status?: "draft" | "active"
@@ -128,6 +129,7 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     type: "object",
     properties: {
       operation: { enum: ["preview", "apply"], default: "preview", "x-show-default": true },
+      price_target: { enum: ["price_list", "base_prices"], default: "price_list", "x-show-default": true, title: "Write prices to", "x-enum-labels": { price_list: "A price list", base_prices: "Base prices" }, description: "Base prices are the variants' own prices, live on the storefront at once and not restorable by deleting a list. Prices are matched by currency and quantity range; a base price with price rules is left alone. Existing base prices are kept, never removed." },
       price_list_id: { type: "string", title: "Price list ID", description: "An existing price list to write prices into. Deleting or deactivating the list restores the previous prices. Set this or a title." },
       price_list_title: { type: "string", title: "Price list title", description: "Instead of an ID: the single price list with this title is used, and if there is none it is created on the first apply." },
       price_list_status: { enum: ["draft", "active"], default: "draft", "x-show-default": true, title: "New price list status", description: "For a list created from a title. Draft lists do not apply to the storefront until activated." },
@@ -136,10 +138,12 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
       preview_token: { "x-operations": ["apply"], title: "Preview token", type: "string", description: "Optional token from a preview. Rejects the apply if the preview has changed." },
     },
   },
-  check: ({ operation, import_id, price_list_id, price_list_title }) => {
+  check: ({ operation, import_id, price_list_id, price_list_title, price_target }) => {
     const errors: string[] = []
-    if (!price_list_id && !price_list_title) errors.push("parameters: set a price list ID or a price list title")
-    if (price_list_id && price_list_title) errors.push("parameters: set a price list ID or a price list title, not both")
+    if (price_target === "base_prices") {
+      if (price_list_id || price_list_title) errors.push("parameters: base prices take no price list")
+    } else if (!price_list_id && !price_list_title) errors.push("parameters: set a price list ID or a price list title")
+    if (price_list_id && price_list_title && price_target !== "base_prices") errors.push("parameters: set a price list ID or a price list title, not both")
     if (operation === "apply" && !import_id) errors.push("parameters.import_id: an import ID is required for apply")
     return errors
   },
@@ -149,7 +153,12 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     if (operation !== "preview" && operation !== "apply") return invalid("choose Preview or Apply")
     const listId = identifier(parameters.price_list_id)
     const listTitle = identifier(parameters.price_list_title)
-    if (Boolean(listId) === Boolean(listTitle)) return invalid("set a price list ID or a price list title, not both or neither")
+    const target = parameters.price_target ?? "price_list"
+    if (target !== "price_list" && target !== "base_prices") return invalid("write prices to a price list or base prices")
+    const base = target === "base_prices"
+    if (base ? listId || listTitle : Boolean(listId) === Boolean(listTitle)) {
+      return invalid(base ? "base prices take no price list" : "set a price list ID or a price list title, not both or neither")
+    }
     const listStatus = parameters.price_list_status ?? "draft"
     if (listStatus !== "draft" && listStatus !== "active") return invalid("new price list status must be draft or active")
     const importId = identifier(parameters.import_id)
@@ -172,6 +181,7 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     // The snapshot stays {price_list_id, rows} when an ID is used, so retained imports still replay.
     const snapshot: PriceSyncSnapshot = {
       price_list_id: listId || null,
+      ...(base ? { target: "base" as const } : {}),
       ...(listTitle ? { price_list: { title: listTitle, description: identifier(parameters.price_list_description) || "Created by Price Sync", status: listStatus } } : {}),
       rows: mapped.rows,
     }
@@ -192,9 +202,9 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
         branch: "preview",
         output: {
           status: "preview", price_list_id: plan.write.id,
-          price_list: plan.write.id ? "existing" : "create", changes: plan.changes, preview_token: syncHash(plan.changes),
+          price_list: base ? "base_prices" : plan.write.id ? "existing" : "create", changes: plan.changes, preview_token: syncHash(plan.changes),
         },
-        logs: [`Previewed ${plan.changes.length} price(s)${plan.write.id ? "" : ` for a new price list "${listTitle}"`}`],
+        logs: [`Previewed ${plan.changes.length} price(s)${base || plan.write.id ? "" : ` for a new price list "${listTitle}"`}`],
       }
     }
 
