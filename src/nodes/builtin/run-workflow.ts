@@ -1,6 +1,6 @@
 import { MedusaError, Modules } from "@medusajs/framework/utils"
 import { MedusaWorkflow } from "@medusajs/framework/workflows-sdk"
-import { INVENTORY_SYNC_WORKFLOW_ID, PRICE_SYNC_WORKFLOW_ID, RUN_AUTOMATION_WORKFLOW_ID } from "../../types"
+import { INVENTORY_SYNC_WORKFLOW_ID, PRICE_SYNC_WORKFLOW_ID, PRODUCT_IMPORT_WORKFLOW_ID, RUN_AUTOMATION_WORKFLOW_ID } from "../../types"
 import type { NodeDefinition, NodeExecuteArgs, NodeResult } from "../registry"
 
 type RunWorkflowParameters = {
@@ -22,6 +22,9 @@ function assertRunnable(workflowId: unknown): asserts workflowId is string {
   }
   if (workflowId === PRICE_SYNC_WORKFLOW_ID) {
     throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "run_workflow: use the Price Sync node for price imports")
+  }
+  if (workflowId === PRODUCT_IMPORT_WORKFLOW_ID) {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "run_workflow: use the Product Import node for product imports")
   }
   if (workflowId === RUN_AUTOMATION_WORKFLOW_ID) {
     throw new MedusaError(

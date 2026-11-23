@@ -71,7 +71,7 @@ dangerous failures are a truncated feed or a 90% drop.
 Same source/mapping/validator pattern with a different write target:
 
 - ~~**Price Sync**~~ **Built** (`price_sync`): Source, Price Mapping, Validators (Row Count, Price Delta Limit, Price Floor / Ceiling). Writes to an existing price list through `batchPriceListPricesWorkflow`. Not yet built: creating the list on first apply, and writing base prices.
-- **Product Import**: Source, Mapping (columns to product fields), Validators (required fields, unique handles). Same preview/apply split.
+- ~~**Product Import**~~ **Built** (`product_import`): Source, Product Mapping (one row per variant, options mapped from columns), Validators (Row Count, SKU Pattern). Creates new products only, as drafts by default. Not yet built: updating existing products, adding variants to them, and setting prices or stock in the same import.
 - **Order / Fulfillment Export**: root reads Medusa data, a Formatter sub-node shapes it (CSV, JSON, EDI), a Destination sub-node sends it (S3, SFTP, HTTP).
 - **AI Agent**: Model, Tools and Memory ports. Tools could be existing nodes (`query-data`, `http-request`, `run-workflow`) attached as callable capabilities. Biggest idea, most useful.
 
@@ -94,4 +94,5 @@ Same source/mapping/validator pattern with a different write target:
 
 1. ~~Delta Limit and Row Count Sanity validators~~ (done).
 2. ~~Price Sync~~ (done; the shared `src/sync` module held up).
-3. Next candidates: Product Import, or Price Sync creating its list on first apply.
+3. ~~Product Import~~ (done, create-only).
+4. Next candidates: updating existing products, Price Sync creating its list on first apply, or a full catalog export cluster.

@@ -111,6 +111,9 @@ const iconFor = (type: string): ReactNode => {
   if (type === "price_mapping") return <Tag />
   if (type === "price_delta_limit") return <ArrowsPointingOut />
   if (type === "price_bounds") return <Adjustments />
+  if (type === "product_import") return <SquaresPlus />
+  if (type === "product_mapping") return <MapPin />
+  if (type === "product_sku_pattern") return <CheckCircle />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -157,6 +160,12 @@ export function describeNode(node: AutomationNode): string | null {
       return p.amount_unit === "minor" ? "minor units" : "major units"
     case "price_delta_limit":
       return typeof p.max_change_percent === "number" ? `Max change ${p.max_change_percent}%` : null
+    case "product_import":
+      return p.operation === "apply" ? "Apply products" : p.operation === "preview" || !p.operation ? "Preview products" : "Preview or apply"
+    case "product_mapping":
+      return p.options && typeof p.options === "object" && Object.keys(p.options).length ? `options: ${Object.keys(p.options).join(", ")}` : "no options"
+    case "product_sku_pattern":
+      return typeof p.pattern === "string" ? trim(p.pattern, 40) : null
     case "price_bounds":
       return [p.minimum !== undefined && `min ${p.minimum}`, p.maximum !== undefined && `max ${p.maximum}`].filter(Boolean).join(" · ") || null
     case "inventory_delta_limit":

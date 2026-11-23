@@ -25,6 +25,11 @@ export const PRICE_SOURCE_KIND = "price-source"
 export const PRICE_MAPPING_KIND = "price-mapping"
 export const PRICE_VALIDATOR_KIND = "price-validator"
 
+/** Port kinds of Product Import. */
+export const PRODUCT_SOURCE_KIND = "product-source"
+export const PRODUCT_MAPPING_KIND = "product-mapping"
+export const PRODUCT_VALIDATOR_KIND = "product-validator"
+
 export type SyncPlan<Change, Write> = { changes: Change[]; issues: string[]; write: Write }
 
 export type SyncResult<Change> = {

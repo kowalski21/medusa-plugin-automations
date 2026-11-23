@@ -6,6 +6,8 @@ export const INVENTORY_SYNC_WORKFLOW_ID = "automation-inventory-sync"
 
 export const PRICE_SYNC_WORKFLOW_ID = "automation-price-sync"
 
+export const PRODUCT_IMPORT_WORKFLOW_ID = "automation-product-import"
+
 /** Durable automations run as `automation-<id>-v<version>` workflows. */
 export const DURABLE_WORKFLOW_PREFIX = "automation-"
 

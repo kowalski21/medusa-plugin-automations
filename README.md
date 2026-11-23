@@ -214,6 +214,35 @@ follows `applied`; nothing outside the price list changes, so deactivating or de
 restores the previous prices. Import ID, preview token and replay behave as in Inventory Sync. Each
 run accepts up to 100 rows.
 
+### Product Import cluster
+
+Add **Product Import** from the palette to create new products from a feed. It uses the same
+Source, Mapping and Validators menus as the other sync clusters. It only **creates** products and
+never changes an existing one.
+
+- **Source** takes one **CSV Source** or **ERP JSON Source**.
+- **Mapping** takes one **Product Mapping**. One feed row is one variant, and rows that share a
+  handle become the variants of one product. Map the handle, title, SKU and, optionally, a
+  description and a variant title. **Options** maps each option name to a feed column, such as
+  `Size` to `size`. Leave it empty for products without options: they get a `Default` option and the
+  SKU as the variant title. Handles must be lowercase letters and numbers separated by hyphens.
+  All rows of a product must agree on its title, description and option names, and no two variants
+  may share option values or a SKU.
+- **Validators** accepts several nodes: **Row Count Sanity** (shared) and **SKU Pattern**, which
+  rejects SKUs that do not fully match a regular expression.
+
+The root sets **New product status** (`draft` by default, so nothing reaches the storefront until
+you publish it), an optional **Shipping profile ID** and **Sales channel ID**, and **When a product
+already exists**: reject the whole import (the default), or skip that product. A SKU already used
+by a variant of another product always rejects the import. Variants manage inventory, so each
+variant gets an inventory item you can stock with Inventory Sync. Prices are not set: use Price
+Sync once the products exist.
+
+**Preview** lists each product with its variant SKUs and the action (`create`, or `unchanged` for a
+skipped existing product). **Apply** creates the products through Medusa's create products
+workflow and follows `applied`. Import ID, preview token and replay behave as in Inventory Sync.
+Each run accepts up to 100 variant rows.
+
 ### PostgreSQL query node
 
 The **PostgreSQL query** node uses Medusa's existing Knex connection from the application container. Write SQL
