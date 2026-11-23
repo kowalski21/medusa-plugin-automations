@@ -14,6 +14,7 @@ import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
 import { inventoryCsvSource, inventoryDeltaLimit, inventoryErpSource, inventoryQuantityLimit, inventoryRowCountSanity, inventorySyncNode, inventoryWarehouseMapping } from "./builtin/inventory-sync"
+import { priceBounds, priceDeltaLimit, priceMapping, priceSyncNode } from "./builtin/price-sync"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
@@ -51,6 +52,10 @@ registerNode(inventoryWarehouseMapping)
 registerNode(inventoryQuantityLimit)
 registerNode(inventoryRowCountSanity)
 registerNode(inventoryDeltaLimit)
+registerNode(priceSyncNode)
+registerNode(priceMapping)
+registerNode(priceDeltaLimit)
+registerNode(priceBounds)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)

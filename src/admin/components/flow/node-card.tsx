@@ -107,6 +107,10 @@ const iconFor = (type: string): ReactNode => {
   if (type === "inventory_quantity_limit") return <CheckCircle />
   if (type === "inventory_row_count") return <ListBullet />
   if (type === "inventory_delta_limit") return <ArrowsPointingOut />
+  if (type === "price_sync") return <CircleStack />
+  if (type === "price_mapping") return <Tag />
+  if (type === "price_delta_limit") return <ArrowsPointingOut />
+  if (type === "price_bounds") return <Adjustments />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -147,6 +151,14 @@ export function describeNode(node: AutomationNode): string | null {
       return typeof p.maximum === "number" ? `Maximum ${p.maximum}` : null
     case "inventory_row_count":
       return `At least ${typeof p.minimum === "number" ? p.minimum : 1} row(s)`
+    case "price_sync":
+      return p.operation === "apply" ? "Apply prices" : p.operation === "preview" || !p.operation ? "Preview prices" : "Preview or apply"
+    case "price_mapping":
+      return p.amount_unit === "minor" ? "minor units" : "major units"
+    case "price_delta_limit":
+      return typeof p.max_change_percent === "number" ? `Max change ${p.max_change_percent}%` : null
+    case "price_bounds":
+      return [p.minimum !== undefined && `min ${p.minimum}`, p.maximum !== undefined && `max ${p.maximum}`].filter(Boolean).join(" · ") || null
     case "inventory_delta_limit":
       return typeof p.max_change_percent === "number" ? `Max change ${p.max_change_percent}%` : null
     case "code":

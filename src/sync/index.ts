@@ -13,7 +13,17 @@ import { createStep, createWorkflow, StepResponse, transform, when, WorkflowResp
 const SYNC_RETENTION_DAYS = 7
 
 /** What a mapping sub-node hands to the validator sub-nodes: the mapped rows and their feed row numbers. */
-export type SyncBatch<Row = unknown> = { rows: Row[]; row_numbers: number[] }
+export type SyncBatch<Row = unknown> = {
+  rows: Row[]
+  row_numbers: number[]
+  /** Settings of the root that a validator may need, such as the price list being synced. */
+  context?: Record<string, unknown>
+}
+
+/** Port kinds of Price Sync. Reusable sources and validators list these beside their inventory kinds. */
+export const PRICE_SOURCE_KIND = "price-source"
+export const PRICE_MAPPING_KIND = "price-mapping"
+export const PRICE_VALIDATOR_KIND = "price-validator"
 
 export type SyncPlan<Change, Write> = { changes: Change[]; issues: string[]; write: Write }
 

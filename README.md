@@ -186,6 +186,34 @@ new snapshot or after correcting a recorded failure. Apply commits the import in
 a later automation step failing leaves the import applied. Deployments that apply overlapping
 imports on multiple workers need a shared Medusa Locking Module provider to serialize them.
 
+### Price Sync cluster
+
+Add **Price Sync** from the palette to preview or apply a price feed to an existing **price list**.
+It works like Inventory Sync: select its root and use the **Source**, **Mapping** and **Validators**
+menus to add nodes. Set the root's **Price list ID**.
+
+- **Source** takes one **CSV Source** or **ERP JSON Source**, the same nodes Inventory Sync uses.
+- **Mapping** takes one **Price Mapping**. It reads `sku`, `amount` and the currency. Set one
+  **Currency code** for every row, or read it from a feed column and optionally map feed codes to
+  Medusa currency codes. **Amount unit** is `major` (19.99) or `minor` (1999). Minor amounts are
+  converted using the currency's decimal places, and an amount with too many decimals is rejected.
+  Optional minimum and maximum quantity columns create quantity tiers.
+- **Validators** accepts several nodes: **Row Count Sanity** (shared with Inventory Sync),
+  **Price Delta Limit** and **Price Floor / Ceiling**. Price Delta Limit rejects a price that moves
+  by more than a percentage, compared with the price in the list or, when the list has none, the
+  variant's base price. Small changes can be exempted. Prices with nothing to compare against are
+  not checked.
+
+A row targets one price: SKU, currency and quantity range. The root rejects duplicate targets,
+unknown or ambiguous SKUs, unknown currencies, a missing price list, and a list that holds several
+prices for the same target. Prices that have price rules are never matched or changed.
+
+**Preview** lists each price's previous and proposed amount, the percentage change and the action
+(`create`, `update` or `unchanged`). **Apply** writes through Medusa's batch price list workflow and
+follows `applied`; nothing outside the price list changes, so deactivating or deleting the list
+restores the previous prices. Import ID, preview token and replay behave as in Inventory Sync. Each
+run accepts up to 100 rows.
+
 ### PostgreSQL query node
 
 The **PostgreSQL query** node uses Medusa's existing Knex connection from the application container. Write SQL

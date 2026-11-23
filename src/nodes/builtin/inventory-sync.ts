@@ -1,7 +1,7 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { currentStockedQuantities, planInventorySync, rowKey, type InventorySyncSnapshot, type StockChange } from "../../inventory-sync/plan"
 import { INVENTORY_SYNC_WORKFLOW_ID } from "../../types"
-import { applySync, isPreviewToken, syncHash, type SyncBatch } from "../../sync"
+import { applySync, isPreviewToken, PRICE_SOURCE_KIND, PRICE_VALIDATOR_KIND, syncHash, type SyncBatch } from "../../sync"
 import "../../workflows/inventory-sync"
 import { isExpression } from "../../expression"
 import type { JsonSchema } from "../../discovery/schema"
@@ -11,7 +11,7 @@ import { parseCsv } from "./csv"
 import { httpRequestNode } from "./http-request"
 import { getPath, isObject } from "./list-helpers"
 
-const MAX_ROWS = 100
+export const MAX_ROWS = 100
 const MAX_IDENTIFIER_LENGTH = 128
 const MAX_CSV_BYTES = 1_000_000
 
@@ -41,14 +41,14 @@ type InventorySyncParameters = {
   credential?: string
 }
 
-const invalid = (message: string): never => {
+export const invalid = (message: string): never => {
   throw new MedusaError(MedusaError.Types.INVALID_DATA, `inventory_sync: ${message}`)
 }
 
-const identifier = (value: unknown) =>
+export const identifier = (value: unknown) =>
   typeof value === "string" && value.trim().length <= MAX_IDENTIFIER_LENGTH ? value.trim() : ""
 
-const quantity = (value: unknown) => {
+export const quantity = (value: unknown) => {
   const parsed = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value
   return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
@@ -301,7 +301,7 @@ const sourceField = (key: string) => {
 export const inventoryCsvSource: NodeDefinition<{ text?: string; delimiter?: string }> = {
   type: "inventory_csv_source",
   label: "CSV Source",
-  attachmentKind: SOURCE_KIND,
+  attachmentKind: [SOURCE_KIND, PRICE_SOURCE_KIND],
   parameters: {
     type: "object",
     properties: { text: { ...sourceField("text"), "x-show-default": true }, delimiter: sourceField("delimiter") },
@@ -314,7 +314,7 @@ export const inventoryCsvSource: NodeDefinition<{ text?: string; delimiter?: str
 export const inventoryErpSource: NodeDefinition<{ url: string; rows_path?: string; credential?: string }> = {
   type: "inventory_erp_source",
   label: "ERP JSON Source",
-  attachmentKind: SOURCE_KIND,
+  attachmentKind: [SOURCE_KIND, PRICE_SOURCE_KIND],
   parameters: {
     type: "object",
     required: ["url"],
@@ -377,7 +377,7 @@ export const inventoryRowCountSanity: NodeDefinition<{ minimum?: number; maximum
   type: "inventory_row_count",
   label: "Row Count Sanity",
   description: "Rejects a feed with too few or too many rows, such as an empty or truncated export.",
-  attachmentKind: VALIDATOR_KIND,
+  attachmentKind: [VALIDATOR_KIND, PRICE_VALIDATOR_KIND],
   parameters: {
     type: "object",
     properties: {
