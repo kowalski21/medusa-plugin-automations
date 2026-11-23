@@ -22,7 +22,9 @@ import {
   Funnel,
   Layers3,
   ListBullet,
+  Sparkles,
   SquaresPlus,
+  Tools,
 } from "@medusajs/icons"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import type { ReactNode } from "react"
@@ -119,6 +121,9 @@ const iconFor = (type: string): ReactNode => {
   if (type === "catalog_csv_format" || type === "catalog_json_format") return <ListBullet />
   if (type === "catalog_file_destination" || type === "catalog_s3_destination" || type === "catalog_sftp_destination") return <CircleStack />
   if (type === "catalog_http_destination") return <GlobeEurope />
+  if (type === "ai_agent" || type === "anthropic_model") return <Sparkles />
+  if (type === "agent_query_tool") return <Tools />
+  if (type === "agent_http_tool") return <GlobeEurope />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -187,6 +192,14 @@ export function describeNode(node: AutomationNode): string | null {
       return p.directory ? trim(`sftp ${p.directory}`, 40) : "sftp"
     case "catalog_http_destination":
       return p.url ? trim(`${p.method ?? "PUT"} ${p.url}`, 44) : null
+    case "ai_agent":
+      return typeof p.prompt === "string" && p.prompt ? trim(p.prompt.startsWith("=") ? "task from an expression" : p.prompt, 44) : null
+    case "anthropic_model":
+      return text(p.model ?? "claude-sonnet-5-5")
+    case "agent_query_tool":
+      return Array.isArray(p.entities) && p.entities.length ? trim(`reads ${p.entities.join(", ")}`, 44) : null
+    case "agent_http_tool":
+      return p.base_url ? trim(`GET ${p.base_url}`, 44) : null
     case "product_sku_pattern":
       return typeof p.pattern === "string" ? trim(p.pattern, 40) : null
     case "price_bounds":

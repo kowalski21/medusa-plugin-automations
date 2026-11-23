@@ -368,6 +368,45 @@ rounded to its decimals:
   rows** (10,000 by default, up to 50,000) or the file is over 10 MB, and nothing is sent. Narrow the
   dates to export a busy period in parts.
 
+### AI Agent cluster
+
+**AI Agent** gives a task to a language model that can call the tools attached to it, then outputs the answer.
+Like the other clusters, the root owns the job and sub-nodes plug into its ports with dashed connections:
+
+- **Model** (exactly one): **Anthropic Model** calls Claude through the Messages API. Its credential is a
+  **Header** credential named `x-api-key` that holds your API key, and it is only ever sent to `api.anthropic.com`
+  (list that under the credential's allowed hosts). The default model is `claude-sonnet-5-5`.
+- **Tools** (none or more): each tool node is one thing the agent may do. It is told to the model under the
+  tool node's name, so give each its own name.
+  - **Query Data Tool** reads records with Medusa's Query, only from the **entities** and **fields** you list. A name
+    ending in `.*` allows everything below it (`items.*` includes `items.variant.title`). A field or a filter on a
+    field outside the list is refused and the model is told why, so it cannot probe data it may not read. Rows are
+    capped per call (20 by default, up to 100).
+  - **HTTP GET Tool** reads from one web service. The agent chooses a path and query below the **base URL** you set,
+    never another host. Only GET is sent, redirects are not followed, and the HTTP request node's rules apply, so
+    this server and cloud metadata addresses are refused. An optional credential is sent only to hosts it allows.
+
+The agent is told the task (**Task**, which can be an expression such as `{{ $trigger.data.question }}`) and
+optional standing **Instructions**. It then calls the model, runs the tools the model asks for, and gives the
+results back until the model answers. A tool that fails or is refused is reported to the model as an error, and the
+agent carries on. Output `completed` carries `{ status, text, steps, tool_calls, usage }`. Output `stopped` carries
+the same plus a `reason`, and follows when the agent used all its **model calls** (8 by default, up to 25), used up its
+**token budget** (50,000 input and output tokens by default, up to 500,000), or the model ended without an answer
+(cut off by its token limit, say). `text` is then whatever the model had written.
+
+- **Read-only on purpose.** The tools cannot change anything. Give the agent's `text` to later nodes as data: it is
+  the model's words, and a record or web page it read may have tried to steer it. The agent is told to treat tool
+  results as data and not instructions, which lowers the risk, not to zero.
+- **What leaves your server.** Whatever the tools read, and the task, goes to the model provider. List only the fields
+  the task needs, and leave out personal data such as emails and addresses.
+- **The run log shows every step.** Each model call and each tool call is logged under the agent, with its input and
+  output, so you can see what the agent asked for and what it was given. This includes the data the tools read.
+- **Cost.** Every step sends the whole conversation again, so the token budget is the real limit on cost. An agent
+  stopped by it still used what it spent.
+- Not built yet: tools that write, memory between runs, streaming, and models from other providers. A model node
+  of another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
+  Messages API) and return `{ content, stop_reason, usage }`.
+
 ### PostgreSQL query node
 
 The **PostgreSQL query** node uses Medusa's existing Knex connection from the application container. Write SQL

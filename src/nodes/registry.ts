@@ -42,8 +42,12 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
    * in the order of the connections.
    */
   inputs?: { node_id: string; node_name: string; output: unknown; branch: string }[]
-  /** Runs the sub-nodes bound to a named port with the supplied input. */
-  runAttachments?: (port: string, input: unknown) => Promise<{ node_name: string; output: unknown }[]>
+  /**
+   * Runs the sub-nodes bound to a named port with the supplied input. `node_name` runs only that sub-node
+   * (an error if none of that name is on the port), and `silent` leaves the call out of the run log, for a lookup
+   * such as asking each tool what it does.
+   */
+  runAttachments?: (port: string, input: unknown, options?: { node_name?: string; silent?: boolean }) => Promise<{ node_name: string; output: unknown }[]>
 }
 
 /** What a parked node is waiting for besides time, shown in the run log. */

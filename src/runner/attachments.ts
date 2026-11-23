@@ -77,9 +77,13 @@ type AttachmentContext = Pick<NodeExecuteArgs, "container" | "trigger" | "signal
 export function attachmentRunner(context: AttachmentContext): NodeExecuteArgs["runAttachments"] {
   const bindings = context.graph.attachments?.filter(({ target }) => target === context.parentId)
   if (!bindings?.length) return undefined
-  return async (port, input) => {
+  return async (port, input, options) => {
     const results: { node_name: string; output: unknown }[] = []
-    for (const binding of bindings.filter((entry) => entry.port === port)) {
+    const named = (binding: { source: string }) => !options?.node_name || context.graph.nodes.find(({ id }) => id === binding.source)?.name === options.node_name
+    const selected = bindings.filter((entry) => entry.port === port && named(entry))
+    if (options?.node_name && !selected.length) throw new Error(`No node named "${options.node_name}" is attached to port "${port}"`)
+    const log = (entry: NodeRun) => options?.silent ? undefined : context.log(entry)
+    for (const binding of selected) {
       context.signal?.throwIfAborted()
       const node = context.graph.nodes.find(({ id }) => id === binding.source)!
       const definition = getNode(node.type)!
@@ -99,13 +103,13 @@ export function attachmentRunner(context: AttachmentContext): NodeExecuteArgs["r
           runAttachments: attachmentRunner({ ...context, parentId: node.id }),
         })
         results.push({ node_name: node.name, output: result.output })
-        await context.log(context.session.redact({
+        await log(context.session.redact({
           ...base, status: "success", branch: result.branch ?? "main",
           output: forLog(result.output), logs: result.logs, finished_at: new Date().toISOString(),
         }))
       } catch (error) {
         const message = context.session.redact((error as Error)?.message ?? String(error))
-        await context.log(context.session.redact({
+        await log(context.session.redact({
           ...base, status: context.signal?.aborted ? "canceled" : "failed",
           error: message, finished_at: new Date().toISOString(),
         }))
