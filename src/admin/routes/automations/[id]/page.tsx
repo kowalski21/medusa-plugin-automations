@@ -324,10 +324,10 @@ const AutomationPage = () => {
         const child = graph.nodes.find(({ id }) => id === wire.source)
         const root = graph.nodes.find(({ id }) => id === wire.target)
         const types = nodeTypes.data?.node_types ?? []
-        const kind = types.find(({ type }) => type === child?.type)?.attachment_kind
+        const kinds = [types.find(({ type }) => type === child?.type)?.attachment_kind ?? []].flat()
         const port = types.find(({ type }) => type === root?.type)?.attachment_ports?.find(({ id }) => id === wire.port)
         const bindings = graph.attachments ?? []
-        if (!kind || port?.kind !== kind || wire.source === wire.target || bindings.some(({ source }) => source === wire.source)) {
+        if (!port || !kinds.includes(port.kind) || wire.source === wire.target || bindings.some(({ source }) => source === wire.source)) {
           setNotice("Choose a compatible port for this sub-node")
           return
         }

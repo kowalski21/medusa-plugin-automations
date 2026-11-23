@@ -75,11 +75,20 @@ Same source/mapping/validator pattern with a different write target:
 - **Order / Fulfillment Export**: root reads Medusa data, a Formatter sub-node shapes it (CSV, JSON, EDI), a Destination sub-node sends it (S3, SFTP, HTTP).
 - **AI Agent**: Model, Tools and Memory ports. Tools could be existing nodes (`query-data`, `http-request`, `run-workflow`) attached as callable capabilities. Biggest idea, most useful.
 
+## Shared sync machinery (done)
+
+`src/sync/index.ts` holds what every sync root shares, so Price Sync only supplies its own plan and write:
+
+- `createSyncWorkflow({ name, lockKey, plan, hasWrites, staleMessage, write })` builds the locked, idempotent plan-then-write workflow (`automation-<name>`, kept 7 days).
+- `applySync(...)` runs it for an import ID: replays return the original result, and an ID reused with a different snapshot is rejected.
+- `syncHash`, `isPreviewToken` and the `SyncBatch<Row>` type (`{ rows, row_numbers }`, what validators receive).
+- A sub-node's `attachmentKind` can be a string or an array, so one reusable node (such as Row Count Sanity) can attach to several roots' ports. Port kinds stay namespaced per root (`inventory-validator`).
+
 ## Framework work needed
 
-- **Namespace port kinds.** Today there are three constants (`SOURCE_KIND`, `MAPPING_KIND`, `VALIDATOR_KIND`). Use kinds like `inventory.source` and `price.source` so a sub-node can't attach to the wrong root, or share one generic kind on purpose.
-- **Reusable validators.** Document the `{rows, row_numbers}` input shape so a generic Row Count or Max Delta node can attach to any root.
-- **Extract the preview/apply machinery** (idempotency, locking, token) out of `inventory-sync.ts` before building Price Sync or Product Import, to avoid copying about 100 lines.
+- ~~Namespace port kinds~~ (already `inventory-*`; multi-kind sub-nodes now supported).
+- ~~Reusable validators~~ (`SyncBatch` documents the input shape).
+- ~~Extract the preview/apply machinery~~ (`src/sync`).
 
 ## Suggested order
 

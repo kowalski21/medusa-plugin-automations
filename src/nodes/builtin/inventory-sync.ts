@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { Modules, MedusaError } from "@medusajs/framework/utils"
-import { currentStockedQuantities, inventorySyncHash, planInventorySync, rowKey, type InventorySyncSnapshot } from "../../inventory-sync/plan"
+import { MedusaError } from "@medusajs/framework/utils"
+import { currentStockedQuantities, planInventorySync, rowKey, type InventorySyncSnapshot, type StockChange } from "../../inventory-sync/plan"
 import { INVENTORY_SYNC_WORKFLOW_ID } from "../../types"
-import type { InventorySyncResult } from "../../workflows/inventory-sync"
+import { applySync, isPreviewToken, syncHash, type SyncBatch } from "../../sync"
 import "../../workflows/inventory-sync"
 import { isExpression } from "../../expression"
 import type { JsonSchema } from "../../discovery/schema"
@@ -236,7 +235,7 @@ export const inventorySyncNode: NodeDefinition<InventorySyncParameters> = {
     if (operation !== "preview" && operation !== "apply") return invalid("choose Preview or Apply")
     const importId = identifier(parameters.import_id)
     if (operation === "apply" && !importId) return invalid("apply needs a stable import ID")
-    if (operation === "apply" && preview_token !== undefined && (typeof preview_token !== "string" || !/^[a-f\d]{64}$/.test(preview_token))) {
+    if (operation === "apply" && preview_token !== undefined && !isPreviewToken(preview_token)) {
       return invalid("use a preview token from an Inventory Sync preview")
     }
     const rejected = (issues: string[]) => ({
@@ -272,33 +271,20 @@ export const inventorySyncNode: NodeDefinition<InventorySyncParameters> = {
       if (plan.issues.length) return rejected(plan.issues)
       return {
         branch: "preview",
-        output: { status: "preview", changes: plan.changes, preview_token: inventorySyncHash(plan.changes) },
+        output: { status: "preview", changes: plan.changes, preview_token: syncHash(plan.changes) },
         logs: [`Previewed ${plan.changes.length} inventory level(s)`],
       }
     }
 
-    const transactionId = inventorySyncHash([automation.id, importId])
-    const fingerprint = inventorySyncHash({ snapshot, preview_token })
-    const lockOwner = randomUUID()
-    const engine = container.resolve(Modules.WORKFLOW_ENGINE)
-    const { result, transaction }: { result?: InventorySyncResult; transaction: { hasFinished(): boolean } } = await engine.run(
-      INVENTORY_SYNC_WORKFLOW_ID,
-      {
-        transactionId,
-        input: { snapshot, fingerprint, preview_token, lock_owner: lockOwner },
-        throwOnError: true,
-      }
-    )
-    if (!transaction.hasFinished() || !result) {
-      throw new MedusaError(MedusaError.Types.CONFLICT, "inventory_sync: this import is still running")
-    }
-    if (result.fingerprint !== fingerprint) return rejected(["This import ID already belongs to a different snapshot or preview token."])
-    if (result.issues.length) return rejected(result.issues)
-    const changed = result.changes.filter(({ action }) => action !== "unchanged").length
-    const replayed = result.lock_owner !== lockOwner
+    const outcome = await applySync<InventorySyncSnapshot, StockChange>({
+      container, workflowId: INVENTORY_SYNC_WORKFLOW_ID, automationId: automation.id,
+      importId, snapshot, previewToken: preview_token, label: "inventory_sync",
+    })
+    if ("issues" in outcome) return rejected(outcome.issues)
+    const { changes, changed, replayed } = outcome
     return {
       branch: "applied",
-      output: { status: "applied", import_id: importId, changes: result.changes, changed, replayed },
+      output: { status: "applied", import_id: importId, changes, changed, replayed },
       logs: [replayed ? `Replayed import "${importId}"` : `Import "${importId}": ${changed} inventory level(s) changed`],
     }
   },
@@ -377,11 +363,11 @@ export const inventoryQuantityLimit: NodeDefinition<{ maximum: number }> = {
   },
 }
 
-const mappedBatch = (input: unknown, name: string) => {
+const mappedBatch = (input: unknown, name: string): SyncBatch<InventorySyncSnapshot["rows"][number]> => {
   if (!isObject(input) || !Array.isArray(input.rows) || !Array.isArray(input.row_numbers)) {
     return invalid(`${name} needs a mapped stock batch`)
   }
-  return input as { rows: InventorySyncSnapshot["rows"]; row_numbers: number[] }
+  return input as SyncBatch<InventorySyncSnapshot["rows"][number]>
 }
 
 const wholeNumber = (value: unknown, label: string) =>

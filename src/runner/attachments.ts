@@ -1,6 +1,6 @@
 import type { CredentialSession } from "../credentials"
 import type { EvaluationLimits } from "../expression"
-import { getNode } from "../nodes/registry"
+import { attachmentKindsOf, getNode } from "../nodes/registry"
 import type { NodeExecuteArgs } from "../nodes/registry"
 import type { AutomationGraph, NodeRun } from "../types"
 import { buildExpressionContext, forLog, makeEvaluate, resolveNodeParameters } from "./run-node"
@@ -13,9 +13,9 @@ export function validateAttachments(graph: AutomationGraph): string[] {
   for (const { source, target, port } of graph.attachments ?? []) {
     const child = byId.get(source)
     const root = byId.get(target)
-    const kind = child && getNode(child.type)?.attachmentKind
+    const kinds = attachmentKindsOf(child && getNode(child.type))
     const input = root && getNode(root.type)?.attachmentPorts?.find((entry) => entry.id === port)
-    if (!child || !root || source === target || !kind || kind !== input?.kind) {
+    if (!child || !root || source === target || !input || !kinds.includes(input.kind)) {
       issues.push(`Node "${root?.name ?? target}": attachment "${child?.name ?? source}" is incompatible with port "${port}"`)
       continue
     }
@@ -27,7 +27,7 @@ export function validateAttachments(graph: AutomationGraph): string[] {
 
   for (const node of graph.nodes) {
     const definition = getNode(node.type)
-    if (definition?.attachmentKind) {
+    if (attachmentKindsOf(definition).length) {
       if (!owners.has(node.id)) issues.push(`Node "${node.name}" needs an attachment connection`)
       if (node.options || node.pinned || node.on_error) issues.push(`Node "${node.name}": the cluster root controls retries, errors and pinned data`)
     }
@@ -43,7 +43,7 @@ export function validateAttachments(graph: AutomationGraph): string[] {
   for (const { source, target } of graph.connections) {
     for (const id of [source, target]) {
       const node = byId.get(id)
-      if (node && getNode(node.type)?.attachmentKind) {
+      if (node && attachmentKindsOf(getNode(node.type)).length) {
         issues.push(`Node "${node.name}" needs an attachment port instead of a main flow connection`)
       }
     }

@@ -247,7 +247,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
 
       {ports.map((port) => {
         const attached = graph.attachments?.filter((wire) => wire.target === node.id && wire.port === port.id) ?? []
-        const choices = [...nodeInfo.values()].filter((entry) => entry.attachment_kind === port.kind)
+        const choices = [...nodeInfo.values()].filter((entry) => [entry.attachment_kind ?? []].flat().includes(port.kind))
         const full = port.max !== undefined && attached.length >= port.max
         return (
           <div key={port.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>

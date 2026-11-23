@@ -37,7 +37,7 @@ export type CardData = {
   title: string
   subtitle: string | null
   outputs: string[]
-  attachmentKind?: string | null
+  attachmentKind?: string | string[] | null
   attachmentPorts?: AttachmentPort[]
   state: NodeState
   unreachable: boolean

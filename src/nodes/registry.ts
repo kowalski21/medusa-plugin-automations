@@ -74,7 +74,8 @@ export type NodeDefinition<TParameters = Record<string, any>> = {
   type: string
   label: string
   description?: string
-  attachmentKind?: string
+  /** The port kind(s) this sub-node plugs into. A reusable sub-node lists several. */
+  attachmentKind?: string | string[]
   attachmentPorts?: AttachmentPort[]
   usesEmbeddedAttachments?(parameters: TParameters): boolean
   /** Output names, for the editor. Defaults to `["main"]`. */
@@ -156,3 +157,7 @@ export function getNode(type: string): NodeDefinition | undefined {
 export function listNodes(): NodeDefinition[] {
   return [...registry.values()]
 }
+
+/** The port kinds a sub-node can attach to; empty for a node that is not a sub-node. */
+export const attachmentKindsOf = (definition?: { attachmentKind?: string | string[] }): string[] =>
+  [definition?.attachmentKind ?? []].flat()

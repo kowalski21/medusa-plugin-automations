@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto"
 import type { IInventoryService, IStockLocationService, MedusaContainer } from "@medusajs/framework/types"
 import { Modules } from "@medusajs/framework/utils"
 import type { BatchInventoryItemLevelsWorkflowInput } from "@medusajs/medusa/core-flows"
+import { syncHash } from "../sync"
 
 export type StockRow = { sku: string; location_id: string; stocked_quantity: number }
 export type InventorySyncSnapshot = {
@@ -9,7 +9,7 @@ export type InventorySyncSnapshot = {
   allow_create: boolean
 }
 
-type StockChange = StockRow & {
+export type StockChange = StockRow & {
   inventory_item_id: string
   previous_stocked_quantity: number | null
   action: "create" | "update" | "unchanged"
@@ -21,9 +21,7 @@ export type InventorySyncPlan = {
   write: BatchInventoryItemLevelsWorkflowInput
 }
 
-export function inventorySyncHash(value: unknown) {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex")
-}
+export const inventorySyncHash = syncHash
 
 export async function planInventorySync(
   { rows, allow_create }: InventorySyncSnapshot,
