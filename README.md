@@ -295,8 +295,19 @@ or apply. Select its root and use the **Format** and **Destinations** menus.
 - **Destinations** takes one or more nodes, and each gets the same file: **File Module Destination**
   (Medusa's File Module provider, private by default), **S3 Destination** (an S3 credential, bucket
   and an optional key, or a folder ending in `/`) and **HTTP Destination** (a PUT or POST with the
-  file as the body and the format's content type). They reuse the Upload file, S3 and HTTP request
-  nodes, so those nodes' limits and protections apply.
+  file as the body and the format's content type) and **SFTP Destination** (see below). The first
+  three reuse the Upload file, S3 and HTTP request nodes, so those nodes' limits and protections apply.
+
+**SFTP Destination** uploads the file to an SFTP server with an **SFTP server** credential. It
+takes an optional **Directory** (which must already exist on the server and cannot contain `..`),
+an optional **File name** (a plain name, defaulting to the export's) and **Replace an existing
+file** (on by default; off fails the run if the file is there). The file is written as
+`<name>.part` and renamed when complete, so a reader never sees half a file, and a failed upload
+removes the partial file. The server is never sent a login until it has proved its identity: the
+credential stores the server's **host key fingerprint** and the connection is refused if the server
+presents a different key. Get it with `ssh-keyscan -t ed25519 sftp.example.com | ssh-keygen -lf -`
+(it prints `SHA256:...`). The host is checked like the HTTP request node's: metadata addresses and
+this server are refused, and the credential's allowed hosts apply.
 
 The root has two outputs: `exported` (with `filename`, `products`, `rows`, `bytes` and each
 destination's result) and `rejected`. It is **rejected, never cut short**, if the catalog has more
@@ -845,6 +856,7 @@ entered again. Run `medusa db:migrate` once to create the table.
 | Header | `name`, `value` | one header |
 | Query parameter | `name`, `value` | one URL parameter |
 | S3 account | endpoint, region, access keys, addressing options | S3 upload and connection checks |
+| SFTP server | host, port, user name, password or private key (and its passphrase), host key fingerprint | SFTP Destination |
 | Custom | your own fields | only through `$credentials` |
 
 - **HTTP request** has a `credential` setting: pick the account and its login is added to the request.

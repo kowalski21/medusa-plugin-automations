@@ -119,6 +119,19 @@ export function checkValues(type: CredentialType, values: Record<string, unknown
     }
   }
 
+  if (type === "sftp") {
+    if (values.host !== undefined && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$|^[0-9a-fA-F:]+$/.test(String(values.host).trim())) {
+      problems.push("host: use a host name or an IP address, without a scheme or a port")
+    }
+    if (values.port !== undefined && !(/^\d{1,5}$/.test(String(values.port)) && Number(values.port) >= 1 && Number(values.port) <= 65535)) {
+      problems.push("port: must be a number from 1 to 65535")
+    }
+    if (values.host_key_sha256 !== undefined && !SHA256_FINGERPRINT.test(String(values.host_key_sha256).trim())) {
+      problems.push("host_key_sha256: use the SHA256:... fingerprint printed by ssh-keygen -lf")
+    }
+    if (!partial && !values.password && !values.private_key) problems.push("password: set a password or a private key")
+  }
+
   if ((type === "header" || type === "query") && typeof values.name === "string" && values.name && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(values.name)) {
     problems.push("name: is not a valid header or parameter name")
   }
@@ -135,6 +148,9 @@ export type LoadedCredential = {
   /** Where the HTTP request node may send it; empty or missing means anywhere. */
   allowed_hosts: string[]
 }
+
+/** What `ssh-keygen -lf` prints: SHA256, then the 32-byte digest in unpadded base64. */
+export const SHA256_FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}=?$/
 
 const HOST_PATTERN = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
 

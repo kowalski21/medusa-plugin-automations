@@ -107,10 +107,19 @@ export function CredentialDrawer({
             spec.fields.map((field) => (
               <div key={field.name} className="flex flex-col gap-y-1">
                 <Label size="small" weight="plus">{field.label}</Label>
+                {field.help && <Text size="small" className="text-ui-fg-subtle">{field.help}</Text>}
                 {field.boolean ? (
                   <Switch
                     checked={values[field.name] === "true"}
                     onCheckedChange={(checked) => setValues({ ...values, [field.name]: String(checked) })}
+                  />
+                ) : field.multiline ? (
+                  <Textarea
+                    rows={4}
+                    autoComplete="off"
+                    placeholder={row && field.secret ? "unchanged" : undefined}
+                    value={values[field.name] ?? ""}
+                    onChange={(e) => setValues({ ...values, [field.name]: e.target.value })}
                   />
                 ) : (
                   <Input

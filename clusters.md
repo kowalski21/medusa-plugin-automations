@@ -72,7 +72,7 @@ Same source/mapping/validator pattern with a different write target:
 
 - ~~**Price Sync**~~ **Built** (`price_sync`): Source, Price Mapping, Validators (Row Count, Price Delta Limit, Price Floor / Ceiling). Writes to an existing price list through `batchPriceListPricesWorkflow`. The list can be named by ID, or by title to be found or created on first apply. Base prices can be written instead of a list (`price_target: base_prices`) through the core `updatePriceSetsStep`, which deletes any base price missing from its input, so the plan sends every existing base price of the set with its ID.
 - ~~**Product Import**~~ **Built** (`product_import`): Source, Product Mapping (one row per variant, options mapped from columns), Validators (Row Count, SKU Pattern). Creates new products as drafts by default, and with `if_exists: update` updates existing ones (title, description, variant titles, new variants; never removes variants). A new variant may use a new option value, which is added to that product only. Not yet built: setting prices or stock in the same import.
-- ~~**Catalog Export**~~ **Built** (`catalog_export`): reads products, one row per variant, with a Format sub-node (CSV, JSON) and one or more Destination sub-nodes (File Module, S3, HTTP). Its port kinds (`export-format`, `export-destination`) are generic, so **Order Export** reuses them. Not yet built: SFTP, EDI, other exports, and stock or price-list columns.
+- ~~**Catalog Export**~~ **Built** (`catalog_export`): reads products, one row per variant, with a Format sub-node (CSV, JSON) and one or more Destination sub-nodes (File Module, S3, HTTP, SFTP). Its port kinds (`export-format`, `export-destination`) are generic, so **Order Export** reuses them. Not yet built: EDI, other exports, and stock or price-list columns.
 - ~~**Order Export**~~ **Built** (`order_export`): one row per line item, filtered by created range (start included, end excluded) and status, with the customer email opt-in. Totals with discounts, tax and shipping are not exported, because the query layer does not compute them.
 - **AI Agent**: Model, Tools and Memory ports. Tools could be existing nodes (`query-data`, `http-request`, `run-workflow`) attached as callable capabilities. Biggest idea, most useful.
 
@@ -104,4 +104,5 @@ Medusa cannot nest conditions in a workflow, so `writes` is a list of `{ name, a
 7. ~~Catalog Export~~ (done; read-only, so no sync workflow).
 8. ~~Base-price writes~~ (done, as a target of Price Sync).
 9. ~~Order Export~~ (done, reusing the formats and destinations).
-10. Next candidates: SFTP as a destination, order totals with discounts and tax, or the AI Agent cluster.
+10. ~~SFTP Destination~~ (done: a new `sftp` credential type pinned to the server's host key, using `ssh2`).
+11. Next candidates: an SFTP source for feeds, order totals with discounts and tax, or the AI Agent cluster.

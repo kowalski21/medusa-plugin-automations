@@ -116,7 +116,7 @@ const iconFor = (type: string): ReactNode => {
   if (type === "product_sku_pattern") return <CheckCircle />
   if (type === "catalog_export" || type === "order_export") return <ArrowUturnLeft />
   if (type === "catalog_csv_format" || type === "catalog_json_format") return <ListBullet />
-  if (type === "catalog_file_destination" || type === "catalog_s3_destination") return <CircleStack />
+  if (type === "catalog_file_destination" || type === "catalog_s3_destination" || type === "catalog_sftp_destination") return <CircleStack />
   if (type === "catalog_http_destination") return <GlobeEurope />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
@@ -180,6 +180,8 @@ export function describeNode(node: AutomationNode): string | null {
       return p.access === "public" ? "public file" : "private file"
     case "catalog_s3_destination":
       return p.bucket ? trim(`${p.bucket}${p.key ? `/${p.key}` : ""}`, 40) : null
+    case "catalog_sftp_destination":
+      return p.directory ? trim(`sftp ${p.directory}`, 40) : "sftp"
     case "catalog_http_destination":
       return p.url ? trim(`${p.method ?? "PUT"} ${p.url}`, 44) : null
     case "product_sku_pattern":

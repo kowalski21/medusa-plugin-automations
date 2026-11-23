@@ -92,16 +92,24 @@ async function assertAllowedUrl(url: URL, container?: { resolve(key: string): an
       "http_request: only http and https URLs are supported"
     )
   }
+  await resolveAllowedHost(url.hostname, portOf(url), container, "http_request")
+}
 
-  const port = portOf(url)
+/**
+ * The rules above for any host and port, returning the addresses the name resolves to, so a caller that is
+ * not `fetch` can connect to one of them and not look the name up a second time.
+ */
+export async function resolveAllowedHost(
+  host: string, port: number, container: { resolve(key: string): any } | undefined, label: string
+): Promise<string[]> {
   const self = selfEndpoints(container)
   const refuseSelf = () => {
-    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `http_request: ${url.host} is this server; automations cannot call it`)
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, `${label}: ${host}:${port} is this server; automations cannot call it`)
   }
   // a name this server is known by is refused without asking DNS about it
-  if (self.urls.some((own) => own.hostname.toLowerCase() === url.hostname.toLowerCase() && portOf(own) === port)) refuseSelf()
+  if (self.urls.some((own) => own.hostname.toLowerCase() === host.toLowerCase() && portOf(own) === port)) refuseSelf()
 
-  const hostname = url.hostname.replace(/^\[|\]$/g, "")
+  const hostname = host.replace(/^\[|\]$/g, "")
   const addresses = isIP(hostname)
     ? [hostname]
     : (await lookup(hostname, { all: true })).map((entry) => entry.address)
@@ -109,11 +117,12 @@ async function assertAllowedUrl(url: URL, container?: { resolve(key: string): an
   if (!addresses.length || addresses.some(isForbiddenAddress)) {
     throw new MedusaError(
       MedusaError.Types.NOT_ALLOWED,
-      `http_request: requests to ${url.hostname} are not allowed`
+      `${label}: requests to ${host} are not allowed`
     )
   }
 
   if (self.ports.has(port) && addresses.some(isOwnAddress)) refuseSelf()
+  return addresses
 }
 
 async function readBody(response: Response): Promise<string> {
