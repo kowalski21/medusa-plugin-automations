@@ -1,5 +1,6 @@
 import { FILE_FORMAT, type AutomationFile } from "./automation-file"
 import { NOTE_PREFIX } from "./notes"
+import { SHOWCASE } from "./showcase-templates"
 
 export type Template = {
   id: string
@@ -19,7 +20,7 @@ const at = (column: number, row = 0) => ({ x: column * step, y: row * 130 })
  * Starting points. They use only built-in nodes, are created inactive, and
  * every value that needs changing is said so in a note on the canvas.
  */
-export const TEMPLATES: Template[] = [
+const STARTER_TEMPLATES: Template[] = [
   {
     id: "tag-new-customers",
     title: "Tag new customers",
@@ -300,3 +301,6 @@ export const TEMPLATES: Template[] = [
     },
   },
 ]
+
+/** The starters, then the ten showcase automations. */
+export const TEMPLATES: Template[] = [...STARTER_TEMPLATES, ...SHOWCASE]

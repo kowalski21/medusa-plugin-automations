@@ -521,6 +521,12 @@ to get arrays of cells, or set a custom delimiter. CSV extraction is capped at
   any other, so a file that uses a node this install does not have is refused with the reason.
 - **Templates** (on the list) are ready-made files made of built-in nodes only, created inactive, each with a note
   on the canvas that says what to change. They live in `src/admin/lib/templates.ts`.
+  Besides the small starters there are ten **showcase automations** (`src/admin/lib/showcase-templates.ts`), each a
+  real-world use of the cluster nodes: a nightly supplier price feed and a 15-minute warehouse stock feed (SFTP into
+  Price Sync and Inventory Sync, with guard rails), supplier products reviewed by a person before they are created,
+  a daily finance export to SFTP and S3, a marketplace product feed, a VIP tier on lifetime spend, a post-purchase
+  follow-up, an AI second opinion on high-value orders with a person in charge, an AI morning digest, and a low-stock
+  alert. Credentials, addresses and thresholds in them are placeholders that the note on each canvas lists.
 
 ## Install
 
