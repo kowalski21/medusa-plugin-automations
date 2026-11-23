@@ -42,7 +42,13 @@ export const runAutomationStep = createStep(
     let version: number | null = reserved?.version ?? automation.version
     if (reserved?.version != null) {
       const [snapshot] = await service.listAutomationVersions({ automation_id: automation.id, version: reserved.version })
-      if (!snapshot) throw new MedusaError(MedusaError.Types.NOT_FOUND, "The reserved graph version is missing")
+      if (!snapshot) {
+        // Retrying cannot bring a graph back. A run reserved on the current version of an automation that never stored one
+        // is healed where the run is reserved; here the graph is gone for good, so the run ends instead of being retried forever.
+        const error = `The graph this run was reserved against (version ${reserved.version}) is no longer stored`
+        if (reserved.status === "running") await service.updateAutomationRuns({ id: reserved.id, status: "failed", error, start_pending: false, start_retry_at: null, finished_at: new Date() } as any)
+        return new StepResponse({ run_id: reserved.id, status: "failed" as RunAutomationOutput["status"], error })
+      }
       graph = snapshot.graph as unknown as AutomationGraph
     }
     let trigger = input.trigger

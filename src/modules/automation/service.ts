@@ -100,6 +100,10 @@ class AutomationModuleService extends MedusaService({
         const [existing] = await this.listAutomationRuns({ start_key: startKey }, { take: 1 }, context)
         if (existing) return existing
       }
+      // A run is reserved against the graph version it started on, so that version has to be stored. An automation made before
+      // versions were kept has none: its current graph is that version, so it is saved now.
+      const [snapshot] = await this.listAutomationVersions({ automation_id: id, version: automation.version }, { take: 1 }, context)
+      if (!snapshot) await this.createAutomationVersions({ automation_id: id, version: automation.version, graph: automation.graph }, context)
       return this.createAutomationRuns({
         automation_id: id, status: "running", execution_mode: automation.execution_mode,
         version: automation.version, trigger, node_runs: { items: [] },
