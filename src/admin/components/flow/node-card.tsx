@@ -101,7 +101,7 @@ const iconFor = (type: string): ReactNode => {
   if (type === "wait") return <Clock />
   if (type === "switch") return <CodeBranch />
   if (type === "stop") return <XCircle />
-  if (type === "query") return <MagnifyingGlass />
+  if (type === "query" || type === "order_lookup" || type === "customer_lookup") return <MagnifyingGlass />
   if (type === "inventory_sync") return <Layers3 />
   if (type === "inventory_csv_source") return <ListBullet />
   if (type === "inventory_erp_source") return <GlobeEurope />
@@ -194,6 +194,10 @@ export function describeNode(node: AutomationNode): string | null {
       return p.directory ? trim(`sftp ${p.directory}`, 40) : "sftp"
     case "catalog_http_destination":
       return p.url ? trim(`${p.method ?? "PUT"} ${p.url}`, 44) : null
+    case "order_lookup":
+      return trim([p.order_id && "by order id", p.display_id && "by number", p.customer_email && "by email", p.customer_id && "by customer", p.status && p.status !== "any" && `${p.status}`].filter(Boolean).join(" · ") || "latest orders", 44)
+    case "customer_lookup":
+      return trim([p.email && "by email", p.customer_id && "by id", p.include_order_summary && "with orders"].filter(Boolean).join(" · ") || "latest customers", 44)
     case "ai_agent":
       return typeof p.prompt === "string" && p.prompt ? trim(p.prompt.startsWith("=") ? "task from an expression" : p.prompt, 44) : null
     case "openai_model":

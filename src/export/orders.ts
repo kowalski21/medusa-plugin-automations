@@ -1,5 +1,6 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { roundAmount as round } from "../lookup/common"
 import type { CatalogRow } from "./catalog"
 
 export type OrderExportOptions = {
@@ -15,17 +16,6 @@ export const ORDER_COLUMNS = ["order_id", "display_id", "created_at", "status", 
   "line_subtotal", "line_discount", "line_tax", "line_total", "order_shipping", "order_discount", "order_tax", "order_total", "order_paid", "order_refunded"]
 
 const PAGE_SIZE = 100
-
-/** Rounds to the currency's decimals, so 0.1 * 3 is 0.3 and not 0.30000000000000004. */
-const round = (amount: number, currency: string) => {
-  let digits = 2
-  try {
-    digits = new Intl.NumberFormat("en", { style: "currency", currency: currency || "usd" }).resolvedOptions().maximumFractionDigits ?? 2
-  } catch {
-    // An unknown currency code keeps two decimals.
-  }
-  return Number(amount.toFixed(digits))
-}
 
 /**
  * Reads orders a page at a time, oldest first, and writes one row per line item. Amounts are in the

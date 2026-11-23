@@ -1,5 +1,6 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { readOrders } from "../../export/orders"
+import { parseInstant } from "../../lookup/common"
 import type { NodeDefinition } from "../registry"
 import { DEFAULT_MAX_ROWS, exportPorts, MAX_ROWS_LIMIT, sendExport } from "./catalog-export"
 
@@ -18,14 +19,7 @@ type OrderExportParameters = {
   filename?: string
 }
 
-/** An ISO date or timestamp, or empty. */
-const timestamp = (value: unknown, name: string) => {
-  if (value === undefined || value === null || value === "") return ""
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/.test(value.trim()) || Number.isNaN(Date.parse(value.trim()))) {
-    return invalid(`${name} must be a date such as 2026-11-01 or a timestamp such as 2026-11-01T00:00:00Z`)
-  }
-  return new Date(value.trim()).toISOString()
-}
+const timestamp = (value: unknown, name: string) => parseInstant(value, name, "order_export")
 
 export const orderExportNode: NodeDefinition<OrderExportParameters> = {
   type: "order_export",

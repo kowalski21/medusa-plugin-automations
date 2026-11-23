@@ -24,6 +24,7 @@ import { aiAgentNode, anthropicModel } from "./builtin/ai-agent"
 import { openAiModel } from "./builtin/openai-model"
 import { agentApplyActions } from "./builtin/ai-agent-actions"
 import { agentHttpTool, agentQueryTool, agentWorkflowTool } from "./builtin/ai-agent-tools"
+import { customerLookupNode, orderLookupNode } from "./builtin/lookup"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
@@ -54,6 +55,8 @@ registerNode(logNode)
 registerNode(switchNode)
 registerNode(stopNode)
 registerNode(queryDataNode)
+registerNode(orderLookupNode)
+registerNode(customerLookupNode)
 registerNode(inventorySyncNode)
 registerNode(inventoryCsvSource)
 registerNode(inventoryErpSource)

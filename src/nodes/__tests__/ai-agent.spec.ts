@@ -194,7 +194,7 @@ describe("agent_query_tool", () => {
 
   it("describes what it may read, to the model", async () => {
     const { output } = await getNode("agent_query_tool")!.execute({ parameters: { ...params, description: "Orders." }, input: { action: "describe" }, container: container(), ...base } as any) as any
-    expect(output.description).toBe("Orders. Entities: order. Fields you may use: id, status, total, items.*. Returns at most 5 records.")
+    expect(output.description).toMatch(/^Orders\. Entities: order\. Fields you may use: id, status, total, items\.\*\. Returns at most 5 records\. /)
     expect(output.input_schema.properties.entity.enum).toEqual(["order"])
     expect(output.input_schema.properties.limit.maximum).toBe(5)
   })
@@ -202,7 +202,7 @@ describe("agent_query_tool", () => {
     const c = container([{ id: "o1" }, { id: "o2" }], 40)
     const { output } = await call({ entity: "order", fields: ["id", "items.title"], filters: { status: "pending", $or: [{ total: { $gt: 5 } }, { "items.sku": "S" }] }, limit: 500, skip: 5 }, c)
     expect(JSON.parse(output.text)).toEqual({ records: [{ id: "o1" }, { id: "o2" }], count: 40 })
-    expect(c.calls[0]).toEqual({ entity: "order", fields: ["id", "items.title"], filters: { status: "pending", $or: [{ total: { $gt: 5 } }, { "items.sku": "S" }] }, pagination: { take: 5, skip: 5 } })
+    expect(c.calls[0]).toEqual({ entity: "order", fields: ["id", "items.title", "total", "currency_code"], filters: { status: "pending", $or: [{ total: { $gt: 5 } }, { "items.sku": "S" }] }, pagination: { take: 5, skip: 5 } })
   })
   it("refuses other entities, other fields and filters on fields it may not read, without querying", async () => {
     const c = container()
@@ -220,6 +220,23 @@ describe("agent_query_tool", () => {
       expect(output).toMatchObject({ is_error: true, text: expect.stringContaining(message) })
     }
     expect(c.calls).toEqual([])
+  })
+  it("asks Medusa to compute an order's totals, which it does only when an order-level total is asked for, and tidies them", async () => {
+    const record = { id: "o1", currency_code: "usd", total: 48.4, raw_total: { value: "48.4" }, items: [{ title: "Shirt", total: 39.6000000001, raw_total: { value: "1" } }] }
+    const c = container([record])
+    const { output } = await call({ entity: "order", fields: ["id", "items.total", "items.title"] }, c, { ...params, fields: [...params.fields, "total"] })
+    expect(c.calls[0].fields).toEqual(["id", "items.total", "items.title", "total", "currency_code"])
+    // What the agent did not ask for is not handed to it, and the amounts are rounded and free of the raw copies.
+    expect(JSON.parse(output.text).records).toEqual([{ id: "o1", items: [{ title: "Shirt", total: 39.6 }] }])
+    const asked = container([{ currency_code: "usd", total: 48.4, raw_total: { value: "48.4" } }])
+    const kept = await call({ entity: "order", fields: ["total", "currency_code"] }, asked, { ...params, fields: [...params.fields, "currency_code"] })
+    expect(asked.calls[0].fields).toEqual(["total", "currency_code"])
+    expect(JSON.parse(kept.output.text).records).toEqual([{ currency_code: "usd", total: 48.4 }])
+    const other = container([{ id: "p1", raw_x: 1 }])
+    await call({ entity: "product", fields: ["id"] }, other, { entities: ["product"], fields: ["id"] })
+    expect(other.calls[0].fields).toEqual(["id"])
+    const { output: described } = await getNode("agent_query_tool")!.execute({ parameters: params, input: { action: "describe" }, container: c, ...base } as any) as any
+    expect(described.description).toContain("computed by Medusa, with discounts and tax")
   })
   it("refuses an answer that is too large instead of cutting it", async () => {
     const { output } = await call({ entity: "order", fields: ["id"] }, container([{ id: "x".repeat(30_000) }]))

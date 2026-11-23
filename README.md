@@ -384,7 +384,10 @@ Like the other clusters, the root owns the job and sub-nodes plug into its ports
 - **Tools** (none or more): each tool node is one thing the agent may do. It is told to the model under the
   tool node's name, so give each its own name.
   - **Query Data Tool** reads records with Medusa's Query, only from the **entities** and **fields** you list. A name
-    ending in `.*` allows everything below it (`items.*` includes `items.variant.title`). A field or a filter on a
+    ending in `.*` allows everything below it (`items.*` includes `items.variant.title`). For `order`, the
+    amounts are computed by Medusa (discounts and tax included), in the currency's major unit and rounded, without the
+    `raw_*` copies Medusa keeps. Medusa computes item totals only when an order-level total is asked for, so the tool always asks
+    for it and leaves out what the agent did not request. A field or a filter on a
     field outside the list is refused and the model is told why, so it cannot probe data it may not read. Rows are
     capped per call (20 by default, up to 100).
   - **HTTP GET Tool** reads from one web service. The agent chooses a path and query below the **base URL** you set,
@@ -755,6 +758,8 @@ retries this node starts the other automation again.
 | `set` | `values`, `keep_input` | `values`, optionally merged over the input |
 | `if` | `condition` | the input, on output `true` or `false` |
 | `http_request` | `url`, `method`, `headers`, `query`, `body`, `timeout_ms`, `fail_on_error_status` | `{ status, headers, body }` |
+| `order_lookup` | `order_id`, `display_id`, `customer_email`, `customer_id`, `status`, `since`, `until`, `limit` (default 20, up to 100) | `{ count, matching, order, orders }`, newest first, on output `found` or `not_found`. Each order has `id`, `display_id`, `status`, `currency_code`, `created_at`, `email`, `customer_id`, `items` (`sku`, `title`, `quantity`, `unit_price`, `subtotal`, `discount`, `tax`, `total`) and `totals` (`shipping`, `discount`, `tax`, `total`, `paid`, `refunded`). The totals are Medusa's own, in the currency's major unit and rounded to its decimals. Discount and shipping are before tax. A filter you set whose expression has no value (an email missing from the trigger, say) **fails the node**; it is never dropped, which would return someone else's orders |
+| `customer_lookup` | `customer_id`, `email`, `include_order_summary`, `limit` (default 20, up to 100; 50 with the summary) | `{ count, matching, customer, customers }` on `found` or `not_found`. A customer has `id`, `email`, names, `phone`, `company_name`, `has_account`, `created_at` and `groups`. With `include_order_summary`, `order_summary`: `orders`, `first_order_at`, `last_order_at` and `by_currency` (`orders`, `total_spent`) for orders that are not canceled and were placed while signed in. Currencies are never added together, and a customer with more than 2,000 orders gets `{ complete: false }` instead of a partial total |
 | `run_workflow` | `workflow_id`, `input` | the workflow's result |
 | `run_automation` | `automation_id`, `input`, `wait` (default true), `timeout_seconds` (default 300) | the output of the other automation's last successful node; with `wait` off, `{ started, automation_id }` |
 | `log` | `label`, `data` | the input, unchanged; prints `data` (default: the input) to the server log and shows it in the run log, cut at 10,000 characters |

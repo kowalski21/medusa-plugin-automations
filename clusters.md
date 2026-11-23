@@ -112,4 +112,5 @@ Conditions are `when(...).then(...)` blocks, and Medusa cannot nest one inside a
 14. ~~AI Agent~~ (done: a tool-calling loop with a step limit and a token budget, over the same port framework. `runAttachments` gained `node_name` to call one sub-node and `silent` to skip the log).
 15. ~~Second model provider~~ (done: `openai_model`, for OpenAI and compatible servers).
 16. ~~Write tools behind an approval~~ (done: propose, approve, apply).
-17. Next candidates: archiving a processed file, or memory for the agent.
+17. ~~Find Orders and Find Customers nodes; computed order totals in the agent's query tool~~ (done).
+18. Next candidates: archiving a processed file, or memory for the agent.

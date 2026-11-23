@@ -1,5 +1,6 @@
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import type { JsonSchema } from "../../discovery/schema"
+import { tidyOrder } from "../../lookup/common"
 import { validateAgainstSchema } from "../../discovery/validate-input"
 import type { NodeDefinition } from "../registry"
 import { AGENT_TOOL_KIND, type ToolDescription, type ToolResult } from "./ai-agent"
@@ -47,6 +48,7 @@ function filterProblem(allowed: string[], filters: unknown): string | undefined 
 }
 
 type QueryToolParameters = { description?: string; entities?: string[]; fields?: string[]; max_rows?: number }
+const ORDER_NOTE = " Order amounts such as total, tax_total, discount_subtotal, shipping_subtotal, summary.paid_total and items.total are computed by Medusa, with discounts and tax, in the currency's major unit (dollars, not cents)."
 const DEFAULT_ROWS = 20
 const MAX_ROWS = 100
 
@@ -88,7 +90,7 @@ export const agentQueryTool: NodeDefinition<QueryToolParameters> = {
     if (request.action === "describe") {
       return {
         output: {
-          description: `${parameters.description?.trim() || "Reads records from the store."} Entities: ${entities.join(", ")}. Fields you may use: ${allowed.join(", ")}. Returns at most ${maxRows} records.`,
+          description: `${parameters.description?.trim() || "Reads records from the store."} Entities: ${entities.join(", ")}. Fields you may use: ${allowed.join(", ")}. Returns at most ${maxRows} records.${entities.includes("order") ? ORDER_NOTE : ""}`,
           input_schema: {
             type: "object", required: ["entity", "fields"],
             properties: {
@@ -115,9 +117,17 @@ export const agentQueryTool: NodeDefinition<QueryToolParameters> = {
     const skip = Math.max(Math.trunc(Number(args.skip)) || 0, 0)
 
     const query = container.resolve(ContainerRegistrationKeys.QUERY)
+    // Medusa computes an order's totals, the items' too, only when an order-level total is asked for: item totals alone come back
+    // empty. So an order query always asks for `total` and the currency, and leaves out what the agent did not ask for.
+    const added = args.entity === "order" ? ["total", "currency_code"].filter((field) => !fields.includes(field)) : []
     try {
-      const { data, metadata } = await query.graph({ entity: args.entity, fields, filters: (args.filters as Record<string, unknown>) ?? {}, pagination: { take, skip } } as any)
-      return done({ records: data, count: metadata?.count ?? data.length })
+      const { data, metadata } = await query.graph({ entity: args.entity, fields: [...fields, ...added], filters: (args.filters as Record<string, unknown>) ?? {}, pagination: { take, skip } } as any)
+      const records = args.entity === "order" ? (data as Record<string, unknown>[]).map((record) => {
+        const tidy = tidyOrder(record)
+        for (const field of added) delete tidy[field]
+        return tidy
+      }) : data
+      return done({ records, count: metadata?.count ?? data.length })
     } catch (error) {
       return fail(`the query failed: ${(error as Error)?.message ?? String(error)}`)
     }
