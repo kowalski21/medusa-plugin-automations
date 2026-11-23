@@ -20,7 +20,7 @@ type ProductImportParameters = {
   import_id?: string
   preview_token?: string
   status?: "draft" | "published"
-  if_exists?: "reject" | "skip"
+  if_exists?: "reject" | "skip" | "update"
   shipping_profile_id?: string
   sales_channel_id?: string
 }
@@ -100,7 +100,7 @@ export function normalizeProductRows(rows: unknown, format: "csv" | "erp", mappi
 export const productImportNode: NodeDefinition<ProductImportParameters> = {
   type: "product_import",
   label: "Product Import",
-  description: "Preview or apply a feed of new products and variants, from CSV or an ERP JSON feed. Creates products only; it never changes existing ones.",
+  description: "Preview or apply a feed of products and variants, from CSV or an ERP JSON feed. Creates new products and, if you choose, updates existing ones by handle.",
   outputs: ["preview", "applied", "rejected"],
   attachmentPorts,
   parameters: {
@@ -108,7 +108,7 @@ export const productImportNode: NodeDefinition<ProductImportParameters> = {
     properties: {
       operation: { enum: ["preview", "apply"], default: "preview", "x-show-default": true },
       status: { enum: ["draft", "published"], default: "draft", "x-show-default": true, title: "New product status", description: "Draft products stay off the storefront until published." },
-      if_exists: { enum: ["reject", "skip"], default: "reject", "x-show-default": true, title: "When a product already exists", "x-enum-labels": { reject: "Reject the import", skip: "Skip that product" } },
+      if_exists: { enum: ["reject", "skip", "update"], default: "reject", "x-show-default": true, title: "When a product already exists", "x-enum-labels": { reject: "Reject the import", skip: "Skip that product", update: "Update it" }, description: "Update changes a product's title and, when the feed has one, its description, renames existing variants and adds variants with new SKUs. It never removes variants, changes option values, status, prices or stock." },
       shipping_profile_id: { type: "string", title: "Shipping profile ID", description: "Optional. Linked to each new product." },
       sales_channel_id: { type: "string", title: "Sales channel ID", description: "Optional. Each new product is added to this channel." },
       import_id: { "x-operations": ["apply"], "x-show-for-operations": ["apply"], title: "Import ID", type: "string", description: "Stable identifier for this feed snapshot. Reuse the ID when retrying." },
@@ -121,7 +121,7 @@ export const productImportNode: NodeDefinition<ProductImportParameters> = {
     const { operation = "preview", preview_token, status = "draft", if_exists = "reject" } = parameters
     if (operation !== "preview" && operation !== "apply") return invalid("choose Preview or Apply")
     if (status !== "draft" && status !== "published") return invalid("new product status must be draft or published")
-    if (if_exists !== "reject" && if_exists !== "skip") return invalid("choose what to do when a product already exists")
+    if (if_exists !== "reject" && if_exists !== "skip" && if_exists !== "update") return invalid("choose what to do when a product already exists")
     const importId = identifier(parameters.import_id)
     if (operation === "apply" && !importId) return invalid("apply needs a stable import ID")
     if (operation === "apply" && preview_token !== undefined && !isPreviewToken(preview_token)) {
@@ -170,7 +170,7 @@ export const productImportNode: NodeDefinition<ProductImportParameters> = {
     return {
       branch: "applied",
       output: { status: "applied", import_id: importId, changes, changed, replayed },
-      logs: [replayed ? `Replayed import "${importId}"` : `Import "${importId}": ${changed} product(s) created`],
+      logs: [replayed ? `Replayed import "${importId}"` : `Import "${importId}": ${changed} product(s) changed`],
     }
   },
 }

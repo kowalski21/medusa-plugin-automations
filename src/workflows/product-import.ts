@@ -1,16 +1,48 @@
-import { createProductsWorkflow } from "@medusajs/medusa/core-flows"
+import { createProductsWorkflow, createProductVariantsWorkflow, updateProductsWorkflow, updateProductVariantsWorkflow } from "@medusajs/medusa/core-flows"
 import { planProductImport, type ProductChange, type ProductImportPlan, type ProductImportSnapshot } from "../product-import/plan"
 import { createSyncWorkflow, type SyncResult } from "../sync"
 
 export type ProductImportResult = SyncResult<ProductChange>
 
-export const productImportWorkflow = createSyncWorkflow<ProductImportSnapshot, ProductChange, ProductImportPlan["write"]>({
+type Write = ProductImportPlan["write"]
+
+/**
+ * Product fields and variants change through separate workflows on purpose: updating a product with a
+ * `variants` list replaces its variants, so one the feed does not mention would be deleted.
+ */
+export const productImportWorkflow = createSyncWorkflow<ProductImportSnapshot, ProductChange, Write>({
   name: "product-import",
   lockKey: "automations:product-import",
   plan: planProductImport,
   staleMessage: "The feed or the catalog changed after preview. Run a fresh preview before applying.",
-  hasWrites: (write) => write.products.length > 0,
-  write: (write) => {
-    createProductsWorkflow.runAsStep({ input: write })
-  },
+  writes: [
+    {
+      name: "has-product-creates",
+      applies: (write) => write.create.length > 0,
+      run: (write) => {
+        createProductsWorkflow.runAsStep({ input: { products: write.create } })
+      },
+    },
+    {
+      name: "has-product-updates",
+      applies: (write) => write.update.length > 0,
+      run: (write) => {
+        updateProductsWorkflow.runAsStep({ input: { products: write.update } })
+      },
+    },
+    {
+      name: "has-variant-creates",
+      applies: (write) => write.create_variants.length > 0,
+      run: (write) => {
+        createProductVariantsWorkflow.runAsStep({ input: { product_variants: write.create_variants } })
+      },
+    },
+    {
+      name: "has-variant-updates",
+      applies: (write) => write.update_variants.length > 0,
+      run: (write) => {
+        updateProductVariantsWorkflow.runAsStep({ input: { product_variants: write.update_variants } })
+      },
+    },
+  ],
 })

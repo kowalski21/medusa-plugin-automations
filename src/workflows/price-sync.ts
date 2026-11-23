@@ -9,8 +9,11 @@ export const priceSyncWorkflow = createSyncWorkflow<PriceSyncSnapshot, PriceChan
   lockKey: "automations:price-sync",
   plan: planPriceSync,
   staleMessage: "The feed or current prices changed after preview. Run a fresh preview before applying.",
-  hasWrites: (write) => Boolean(write.create.length || write.update.length),
-  write: (write) => {
-    batchPriceListPricesWorkflow.runAsStep({ input: { data: write } })
-  },
+  writes: [{
+    name: "has-price-sync-writes",
+    applies: (write) => Boolean(write.create.length || write.update.length),
+    run: (write) => {
+      batchPriceListPricesWorkflow.runAsStep({ input: { data: write } })
+    },
+  }],
 })

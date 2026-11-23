@@ -62,11 +62,14 @@ type SyncWorkflowConfig<Snapshot, Change, Write> = {
   lockKey: string
   /** Works out what would change, and why a snapshot cannot be applied, without writing. */
   plan(snapshot: Snapshot, container: MedusaContainer): Promise<SyncPlan<Change, Write>>
-  hasWrites(write: Write): boolean
   /** Issue raised when an apply carries a preview token that no longer matches the plan. */
   staleMessage: string
-  /** Runs the write as a step of the workflow, for example `someWorkflow.runAsStep({ input: write })`. */
-  write(write: Write): void
+  /**
+   * The writes to run, in order. Each runs as a step of the workflow only when `applies` says the plan
+   * has something for it, for example `someWorkflow.runAsStep({ input: write })`. Medusa cannot nest
+   * conditions, so a sync that writes through several workflows lists them here.
+   */
+  writes: { name: string; applies(write: Write): boolean; run(write: Write): void }[]
 }
 
 export function createSyncWorkflow<Snapshot, Change, Write>(config: SyncWorkflowConfig<Snapshot, Change, Write>) {
@@ -89,11 +92,11 @@ export function createSyncWorkflow<Snapshot, Change, Write>(config: SyncWorkflow
       const lock = { key: config.lockKey, ownerId: input.lock_owner }
       acquireLockStep({ ...lock, timeout: 30, ttl: 120 })
       const plan = planStep(input)
-      when(`has-${config.name}-writes`, { plan }, ({ plan }) =>
-        !plan.issues.length && config.hasWrites(plan.write as Write)
-      ).then(() => {
-        config.write(plan.write as Write)
-      })
+      for (const step of config.writes) {
+        when(step.name, { plan }, ({ plan }) => !plan.issues.length && step.applies(plan.write as Write)).then(() => {
+          step.run(plan.write as Write)
+        })
+      }
       releaseLockStep(lock)
 
       return new WorkflowResponse(transform({ input, plan }, ({ input, plan }) => ({

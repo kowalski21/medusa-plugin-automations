@@ -216,9 +216,8 @@ run accepts up to 100 rows.
 
 ### Product Import cluster
 
-Add **Product Import** from the palette to create new products from a feed. It uses the same
-Source, Mapping and Validators menus as the other sync clusters. It only **creates** products and
-never changes an existing one.
+Add **Product Import** from the palette to create new products from a feed, and optionally update
+existing ones. It uses the same Source, Mapping and Validators menus as the other sync clusters.
 
 - **Source** takes one **CSV Source** or **ERP JSON Source**.
 - **Mapping** takes one **Product Mapping**. One feed row is one variant, and rows that share a
@@ -233,13 +232,22 @@ never changes an existing one.
 
 The root sets **New product status** (`draft` by default, so nothing reaches the storefront until
 you publish it), an optional **Shipping profile ID** and **Sales channel ID**, and **When a product
-already exists**: reject the whole import (the default), or skip that product. A SKU already used
-by a variant of another product always rejects the import. Variants manage inventory, so each
+already exists**: reject the whole import (the default), skip that product, or update it. A SKU
+already used by a variant of another product always rejects the import.
+
+**Update** matches products by handle and variants by SKU. It changes a product's title and, when
+the feed has a non-empty description, its description; renames existing variants when the feed's
+variant title differs; and adds variants with new SKUs. Variants the feed does not mention are left
+alone, and it never removes variants. It does not change option values, status, prices, stock or
+anything else. The feed's option names must match the product's, a new variant must use an option
+value the product already has (add new values in the admin first), and an existing variant's option
+values cannot change. Products in the same feed that do not exist yet are still created. Variants manage inventory, so each
 variant gets an inventory item you can stock with Inventory Sync. Prices are not set: use Price
 Sync once the products exist.
 
-**Preview** lists each product with its variant SKUs and the action (`create`, or `unchanged` for a
-skipped existing product). **Apply** creates the products through Medusa's create products
+**Preview** lists each product with its variant SKUs and the action: `create`, `update` (with the
+field changes and what happens to each variant row) or `unchanged` (a skipped product, or an update
+that would change nothing). **Apply** creates the products through Medusa's create products
 workflow and follows `applied`. Import ID, preview token and replay behave as in Inventory Sync.
 Each run accepts up to 100 variant rows.
 

@@ -10,8 +10,11 @@ export const inventorySyncWorkflow = createSyncWorkflow<InventorySyncSnapshot, S
   lockKey: "automations:inventory-sync",
   plan: planInventorySync,
   staleMessage: "The feed or stocked quantities changed after preview. Run a fresh preview before applying.",
-  hasWrites: (write: BatchInventoryItemLevelsWorkflowInput) => Boolean(write.create?.length || write.update?.length),
-  write: (write) => {
-    batchInventoryItemLevelsWorkflow.runAsStep({ input: write })
-  },
+  writes: [{
+    name: "has-inventory-sync-writes",
+    applies: (write: BatchInventoryItemLevelsWorkflowInput) => Boolean(write.create?.length || write.update?.length),
+    run: (write) => {
+      batchInventoryItemLevelsWorkflow.runAsStep({ input: write })
+    },
+  }],
 })
