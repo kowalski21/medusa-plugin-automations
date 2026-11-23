@@ -121,7 +121,7 @@ const iconFor = (type: string): ReactNode => {
   if (type === "catalog_csv_format" || type === "catalog_json_format") return <ListBullet />
   if (type === "catalog_file_destination" || type === "catalog_s3_destination" || type === "catalog_sftp_destination") return <CircleStack />
   if (type === "catalog_http_destination") return <GlobeEurope />
-  if (type === "ai_agent" || type === "anthropic_model") return <Sparkles />
+  if (type === "ai_agent" || type === "anthropic_model" || type === "openai_model") return <Sparkles />
   if (type === "agent_query_tool") return <Tools />
   if (type === "agent_http_tool") return <GlobeEurope />
   if (type === "emit_event") return <BellAlert />
@@ -194,6 +194,8 @@ export function describeNode(node: AutomationNode): string | null {
       return p.url ? trim(`${p.method ?? "PUT"} ${p.url}`, 44) : null
     case "ai_agent":
       return typeof p.prompt === "string" && p.prompt ? trim(p.prompt.startsWith("=") ? "task from an expression" : p.prompt, 44) : null
+    case "openai_model":
+      return trim(`${text(p.model)}${p.base_url ? ` · ${p.base_url}` : ""}`, 44)
     case "anthropic_model":
       return text(p.model ?? "claude-sonnet-5-5")
     case "agent_query_tool":

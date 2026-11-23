@@ -21,6 +21,7 @@ import { sftpSource } from "./builtin/sftp-source"
 import { catalogSftpDestination } from "./builtin/sftp-destination"
 import { orderExportNode } from "./builtin/order-export"
 import { aiAgentNode, anthropicModel } from "./builtin/ai-agent"
+import { openAiModel } from "./builtin/openai-model"
 import { agentHttpTool, agentQueryTool } from "./builtin/ai-agent-tools"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
@@ -77,6 +78,7 @@ registerNode(catalogSftpDestination)
 registerNode(sftpSource)
 registerNode(aiAgentNode)
 registerNode(anthropicModel)
+registerNode(openAiModel)
 registerNode(agentQueryTool)
 registerNode(agentHttpTool)
 registerNode(emitEventNode)

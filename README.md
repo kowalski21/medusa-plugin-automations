@@ -376,6 +376,11 @@ Like the other clusters, the root owns the job and sub-nodes plug into its ports
 - **Model** (exactly one): **Anthropic Model** calls Claude through the Messages API. Its credential is a
   **Header** credential named `x-api-key` that holds your API key, and it is only ever sent to `api.anthropic.com`
   (list that under the credential's allowed hosts). The default model is `claude-sonnet-5-5`.
+  **OpenAI-compatible Model** calls the Chat Completions API of OpenAI or of any service or local server that speaks
+  it: set the **Base URL** (OpenAI's by default, without `/chat/completions`), the **Model** name, and optionally a
+  credential (usually Bearer). The key is sent only to the base URL's host, and only if the credential allows it. The
+  HTTP request node's rules apply to the host. Tool calls and results are translated both ways, so the same agent and
+  tools work with either model. If a server rejects `max_completion_tokens`, turn on **Send max_tokens**.
 - **Tools** (none or more): each tool node is one thing the agent may do. It is told to the model under the
   tool node's name, so give each its own name.
   - **Query Data Tool** reads records with Medusa's Query, only from the **entities** and **fields** you list. A name
@@ -403,8 +408,8 @@ the same plus a `reason`, and follows when the agent used all its **model calls*
   output, so you can see what the agent asked for and what it was given. This includes the data the tools read.
 - **Cost.** Every step sends the whole conversation again, so the token budget is the real limit on cost. An agent
   stopped by it still used what it spent.
-- Not built yet: tools that write, memory between runs, streaming, and models from other providers. A model node
-  of another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
+- Not built yet: tools that write, memory between runs, and streaming. A model node
+  for another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
   Messages API) and return `{ content, stop_reason, usage }`.
 
 ### PostgreSQL query node
