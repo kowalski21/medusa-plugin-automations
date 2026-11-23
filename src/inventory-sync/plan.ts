@@ -86,3 +86,37 @@ export async function planInventorySync(
   }
   return { changes, issues, write: { create, update } }
 }
+
+/**
+ * Current stocked quantity for each row's SKU and location, keyed by `rowKey`. Rows with an
+ * unknown, ambiguous or missing item or level are left out: the root reports those itself.
+ */
+export const rowKey = (sku: string, locationId: string) => JSON.stringify([sku, locationId])
+
+export async function currentStockedQuantities(rows: StockRow[], container: MedusaContainer) {
+  const current = new Map<string, number>()
+  if (!rows.length) return current
+  const inventory: IInventoryService = container.resolve(Modules.INVENTORY)
+  const items = await inventory.listInventoryItems(
+    { sku: [...new Set(rows.map((row) => row.sku))] },
+    { select: ["id", "sku"] }
+  )
+  const idsBySku = new Map<string, string[]>()
+  for (const { id, sku } of items) {
+    if (sku) idsBySku.set(sku, [...(idsBySku.get(sku) ?? []), id])
+  }
+  const levels = await inventory.listInventoryLevels(
+    {
+      inventory_item_id: items.map(({ id }) => id),
+      location_id: [...new Set(rows.map((row) => row.location_id))],
+    },
+    { select: ["inventory_item_id", "location_id", "stocked_quantity"] }
+  )
+  for (const { sku, location_id } of rows) {
+    const ids = idsBySku.get(sku)
+    if (ids?.length !== 1) continue
+    const level = levels.find((entry) => entry.inventory_item_id === ids[0] && entry.location_id === location_id)
+    if (level) current.set(rowKey(sku, location_id), level.stocked_quantity)
+  }
+  return current
+}

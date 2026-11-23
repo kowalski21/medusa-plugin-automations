@@ -163,7 +163,11 @@ root, and each sub-node has its own settings and result in the run log.
 - **Mapping** takes one **Warehouse Mapping**. It defaults to `sku`, `warehouse` and `quantity`.
   Set a single Medusa stock location ID or map external warehouse codes to stock location IDs.
 - **Validators** accepts multiple nodes. **Stock Quantity Limit** checks the complete mapped batch
-  and reports violations with the original row number. The root still rejects duplicate targets,
+  and reports violations with the original row number. **Row Count Sanity** rejects a feed with fewer
+  than a minimum (default 1) or more than an optional maximum of rows, which catches an empty or truncated
+  export. **Delta Limit** rejects the batch when any row changes the current stocked quantity by more than
+  a percentage. Small absolute changes can be exempted, and levels at 0 or not yet created are not checked.
+  The root still rejects duplicate targets,
   unknown SKUs or locations, and invalid quantities. The root's **Create missing inventory levels**
   option allows creating levels for existing inventory items.
 

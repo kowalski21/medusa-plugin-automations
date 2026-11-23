@@ -13,7 +13,7 @@ import { s3UploadNode } from "./builtin/s3-upload"
 import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
 import { httpRequestNode } from "./builtin/http-request"
-import { inventoryCsvSource, inventoryErpSource, inventoryQuantityLimit, inventorySyncNode, inventoryWarehouseMapping } from "./builtin/inventory-sync"
+import { inventoryCsvSource, inventoryDeltaLimit, inventoryErpSource, inventoryQuantityLimit, inventoryRowCountSanity, inventorySyncNode, inventoryWarehouseMapping } from "./builtin/inventory-sync"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
@@ -49,6 +49,8 @@ registerNode(inventoryCsvSource)
 registerNode(inventoryErpSource)
 registerNode(inventoryWarehouseMapping)
 registerNode(inventoryQuantityLimit)
+registerNode(inventoryRowCountSanity)
+registerNode(inventoryDeltaLimit)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)

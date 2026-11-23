@@ -1,0 +1,87 @@
+# Cluster nodes
+
+How cluster nodes work in medusa-plugin-automations, and ideas for more.
+
+## What a cluster is
+
+A **cluster root** (today only **Inventory Sync**) owns a job. **Sub-nodes** attach to its ports
+with dashed connections and each does one replaceable piece. They are not steps in the main flow:
+the root calls them while it runs, and each sub-node is logged separately with a `parent_node_id`.
+
+Relevant code:
+- `src/nodes/builtin/inventory-sync.ts`: root and sub-node definitions
+- `src/runner/attachments.ts`: validation (`validateAttachments`) and execution (`attachmentRunner`)
+- `src/nodes/registry.ts`: `attachmentKind` (sub-node) and `attachmentPorts` (root)
+- `src/admin/lib/layout.ts`: widens horizontal spacing so sub-nodes don't overlap
+
+### Rules (`validateAttachments`)
+
+- A sub-node attaches to exactly one port, and its `attachmentKind` must match the port's kind.
+- Inventory Sync: Source takes exactly one node, Mapping exactly one, Validators one or more.
+- Sub-nodes cannot have main-flow connections, and attachment links cannot form cycles.
+- Retries, error handling and pinned data are set on the root only.
+- Legacy graphs with literal source/mapping parameters still run; the editor converts them to
+  nodes in the draft.
+
+## How an Inventory Sync run works
+
+1. Check parameters: operation is `preview` or `apply`; apply needs an Import ID; a preview token must be 64 hex chars.
+2. **Source**: `runAttachments("source", input)` returns parsed rows (CSV Source or ERP JSON Source).
+3. **Mapping**: `runAttachments("mapping", feedOutput)` (Warehouse Mapping) produces `sku`, `warehouse`, `quantity` with stock location IDs. Problems go to `rejected`.
+4. **Validators**: each gets `{rows, row_numbers}`. Stock Quantity Limit checks the whole batch. Any issue goes to `rejected`.
+5. **Preview**: `planInventorySync` compares proposed against current stock and outputs `changes` plus a `preview_token` on `preview`. Nothing is written.
+   **Apply**: runs a workflow that sets absolute quantities through Medusa's batch inventory workflow, then follows `applied`.
+
+| Port | When it fires |
+|---|---|
+| `preview` | Preview succeeded. Carries `changes` and `preview_token`. |
+| `applied` | Apply succeeded. Carries `changes`, `changed`, `replayed`. |
+| `rejected` | Source, mapping, validator or planning issues. Carries `issues`. |
+
+### Apply safety
+
+- **Idempotency**: transaction ID is a hash of `[automation.id, importId]`. Replaying the same import ID and snapshot returns the original changes with `replayed: true` and does not write again (outcome kept 7 days).
+- **Conflicting reuse**: the same Import ID with different data or preview token is rejected.
+- **Preview token**: if passed to Apply, apply fails when the data changed since review.
+- Limit of 100 rows per run. Overlapping applies on multiple workers need a shared Locking Module provider.
+
+## Ideas: new sub-nodes for Inventory Sync
+
+These fit the existing ports with no root changes.
+
+| Port | Node | What it does |
+|---|---|---|
+| Source | Medusa Query Source | Reads current stock or products via `query-data`. |
+| Source | Google Sheets / S3 CSV Source | Pulls the feed from a file. |
+| Source | SFTP / Webhook-payload Source | For ERPs that drop files or push JSON. |
+| Source | XLSX Source | Spreadsheet exports from warehouse teams. |
+| Mapping | SKU Alias Mapping | Maps supplier SKUs or barcodes to Medusa SKUs. |
+| Mapping | Quantity Transform | Unit conversion, case packs, safety buffer, reserved stock. |
+| Validators | ~~Max Change % / Delta Limit~~ | **Built** as `inventory_delta_limit`. |
+| Validators | Non-negative / Min Quantity | Simple floor check. |
+| Validators | Allowed Locations | Restricts the sync to certain stock locations. |
+| Validators | Duplicate / Stale Snapshot | Rejects a feed older than the last applied import. |
+| Validators | ~~Row Count Sanity~~ | **Built** as `inventory_row_count`. |
+
+The validators are the most valuable: Stock Quantity Limit only checks absolute values, but the
+dangerous failures are a truncated feed or a 90% drop.
+
+## Ideas: new cluster roots
+
+Same source/mapping/validator pattern with a different write target:
+
+- **Price Sync**: Source, Mapping (SKU to variant and currency), Validators (max price change %). Writes through a price list or the pricing workflow.
+- **Product Import**: Source, Mapping (columns to product fields), Validators (required fields, unique handles). Same preview/apply split.
+- **Order / Fulfillment Export**: root reads Medusa data, a Formatter sub-node shapes it (CSV, JSON, EDI), a Destination sub-node sends it (S3, SFTP, HTTP).
+- **AI Agent**: Model, Tools and Memory ports. Tools could be existing nodes (`query-data`, `http-request`, `run-workflow`) attached as callable capabilities. Biggest idea, most useful.
+
+## Framework work needed
+
+- **Namespace port kinds.** Today there are three constants (`SOURCE_KIND`, `MAPPING_KIND`, `VALIDATOR_KIND`). Use kinds like `inventory.source` and `price.source` so a sub-node can't attach to the wrong root, or share one generic kind on purpose.
+- **Reusable validators.** Document the `{rows, row_numbers}` input shape so a generic Row Count or Max Delta node can attach to any root.
+- **Extract the preview/apply machinery** (idempotency, locking, token) out of `inventory-sync.ts` before building Price Sync or Product Import, to avoid copying about 100 lines.
+
+## Suggested order
+
+1. ~~Delta Limit and Row Count Sanity validators~~ (done).
+2. Price Sync: the best test of whether the pattern generalises.

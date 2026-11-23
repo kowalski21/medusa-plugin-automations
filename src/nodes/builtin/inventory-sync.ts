@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Modules, MedusaError } from "@medusajs/framework/utils"
-import { inventorySyncHash, planInventorySync, type InventorySyncSnapshot } from "../../inventory-sync/plan"
+import { currentStockedQuantities, inventorySyncHash, planInventorySync, rowKey, type InventorySyncSnapshot } from "../../inventory-sync/plan"
 import { INVENTORY_SYNC_WORKFLOW_ID } from "../../types"
 import type { InventorySyncResult } from "../../workflows/inventory-sync"
 import "../../workflows/inventory-sync"
@@ -373,6 +373,76 @@ export const inventoryQuantityLimit: NodeDefinition<{ maximum: number }> = {
       ? [`Row ${row_numbers[index]} (SKU "${sku}"): ${stocked_quantity} exceeds maximum ${maximum}`]
       : []
     )
+    return { output: { issues }, branch: issues.length ? "rejected" : "passed" }
+  },
+}
+
+const mappedBatch = (input: unknown, name: string) => {
+  if (!isObject(input) || !Array.isArray(input.rows) || !Array.isArray(input.row_numbers)) {
+    return invalid(`${name} needs a mapped stock batch`)
+  }
+  return input as { rows: InventorySyncSnapshot["rows"]; row_numbers: number[] }
+}
+
+const wholeNumber = (value: unknown, label: string) =>
+  quantity(value) ?? invalid(`${label} must be a non-negative whole number`)
+
+export const inventoryRowCountSanity: NodeDefinition<{ minimum?: number; maximum?: number }> = {
+  type: "inventory_row_count",
+  label: "Row Count Sanity",
+  description: "Rejects a feed with too few or too many rows, such as an empty or truncated export.",
+  attachmentKind: VALIDATOR_KIND,
+  parameters: {
+    type: "object",
+    properties: {
+      minimum: { type: "integer", default: 1, "x-show-default": true, title: "Minimum rows" },
+      maximum: { type: "integer", title: "Maximum rows", description: "Optional. A run accepts at most 100 rows." },
+    },
+  },
+  execute: ({ input, parameters }) => {
+    const minimum = parameters.minimum === undefined ? 1 : wholeNumber(parameters.minimum, "minimum rows")
+    const maximum = parameters.maximum === undefined ? undefined : wholeNumber(parameters.maximum, "maximum rows")
+    if (maximum !== undefined && maximum < minimum) return invalid("maximum rows cannot be below minimum rows")
+    const { rows } = mappedBatch(input, "row count check")
+    const issues = rows.length < minimum
+      ? [`Feed has ${rows.length} row(s), fewer than the minimum ${minimum}`]
+      : maximum !== undefined && rows.length > maximum
+        ? [`Feed has ${rows.length} row(s), more than the maximum ${maximum}`]
+        : []
+    return { output: { issues }, branch: issues.length ? "rejected" : "passed" }
+  },
+}
+
+export const inventoryDeltaLimit: NodeDefinition<{ max_change_percent: number; ignore_change_up_to?: number }> = {
+  type: "inventory_delta_limit",
+  label: "Delta Limit",
+  description: "Rejects a batch that moves existing stock by more than a percentage, such as a bad or partial feed.",
+  attachmentKind: VALIDATOR_KIND,
+  parameters: {
+    type: "object",
+    required: ["max_change_percent"],
+    properties: {
+      max_change_percent: { type: "number", title: "Maximum change (%)", description: "Compared with the current stocked quantity. Levels currently at 0 or not yet created are not checked." },
+      ignore_change_up_to: { type: "integer", default: 0, title: "Ignore changes of up to (units)", description: "Small absolute changes always pass, so low stock does not trip the percentage." },
+    },
+  },
+  execute: async ({ input, parameters, container }) => {
+    const { max_change_percent: percent } = parameters
+    if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0) {
+      return invalid("maximum change must be a non-negative percentage")
+    }
+    const tolerance = parameters.ignore_change_up_to === undefined ? 0 : wholeNumber(parameters.ignore_change_up_to, "ignored change")
+    const { rows, row_numbers } = mappedBatch(input, "delta limit")
+    const current = await currentStockedQuantities(rows, container)
+    const issues = rows.flatMap(({ sku, location_id, stocked_quantity }, index) => {
+      const previous = current.get(rowKey(sku, location_id))
+      if (!previous) return []
+      const change = Math.abs(stocked_quantity - previous)
+      const changePercent = (change / previous) * 100
+      return change > tolerance && changePercent > percent
+        ? [`Row ${row_numbers[index]} (SKU "${sku}"): ${previous} to ${stocked_quantity} changes stock by ${Math.round(changePercent * 10) / 10}%, over the ${percent}% limit`]
+        : []
+    })
     return { output: { issues }, branch: issues.length ? "rejected" : "passed" }
   },
 }
