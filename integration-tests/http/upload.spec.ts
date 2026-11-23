@@ -2,6 +2,7 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Modules } from "@medusajs/framework/utils"
+import { readXlsx } from "../../src/nodes/builtin/xlsx-reader"
 import { adminHeaders, createAdminUser } from "../helpers/create-admin-user"
 
 jest.setTimeout(120_000)
@@ -89,7 +90,7 @@ medusaIntegrationTestRunner({
       const plain = await create("log", { label: "x" })
       const noNode = await upload(plain, form("a.csv", "a\n1\n")).catch((e) => e.response)
       expect(noNode.status).toBe(400)
-      expect(noNode.data.message).toContain("no Uploaded File or Uploaded CSV node")
+      expect(noNode.data.message).toContain("has no node that receives a file")
 
       const receiver = await create("uploaded_csv")
       const noFile = await api.post(`/admin/automations/${receiver.id}/upload`, new FormData(), { headers: adminHeaders.headers }).catch((e) => e.response)
@@ -99,6 +100,77 @@ medusaIntegrationTestRunner({
       const big = await upload(receiver, form("big.csv", "a\n" + "1\n".repeat(6 * 1024 * 1024))).catch((e) => e.response)
       expect(big.status).toBe(400)
       expect(big.data.message).toContain("larger than 10 MB")
+    })
+
+    const createGraph = async (graph: any, mode = "simple") =>
+      (await api.post("/admin/automations", { name: `Graph ${Math.random()}`, trigger_type: "manual", is_active: false, execution_mode: mode, graph }, adminHeaders)).data.automation
+    const nodeOutput = async (automation: any, runId: string, nodeId: string) =>
+      (await api.get(`/admin/automations/${automation.id}/runs/${runId}`, adminHeaders)).data.run.node_runs.items.find((n: any) => n.node_id === nodeId)?.output
+    const many = (parts: { name: string; content: string | Buffer; type?: string }[]) => {
+      const body = new FormData()
+      for (const part of parts) body.append("file", new Blob([part.content], { type: part.type ?? "text/csv" }), part.name)
+      return body
+    }
+
+    it("takes several files in one upload and lets a node pick each one by its position", async () => {
+      const automation = await createGraph({
+        nodes: [
+          { id: "trigger", name: "Trigger", type: "trigger" },
+          { id: "list", name: "List", type: "uploaded_files", parameters: { allowed_extensions: "csv" } },
+          { id: "second", name: "Second", type: "uploaded_csv", parameters: { file: "={{ $trigger.data.files[1] }}" } },
+        ],
+        connections: [{ source: "trigger", target: "list" }, { source: "list", target: "second" }],
+      })
+      const { data } = await upload(automation, many([{ name: "a.csv", content: "sku\nA\n" }, { name: "b.csv", content: "sku\nB\n" }, { name: "c.csv", content: "sku\nC\n" }]))
+      expect(data.files.map((f: any) => f.filename)).toEqual(["a.csv", "b.csv", "c.csv"])
+      expect(data.file.filename).toBe("a.csv")
+      expect(data.run.status).toBe("success")
+      expect(await nodeOutput(automation, data.run.id, "list")).toMatchObject({ count: 3 })
+      expect((await nodeOutput(automation, data.run.id, "second")).rows).toEqual([{ sku: "B" }])
+      for (const file of data.files) expect((await stored(file.id)).length).toBeGreaterThan(0)
+    })
+
+    it("refuses eleven files and files that are too big together, storing nothing", async () => {
+      const receiver = await create("uploaded_files")
+      const eleven = await upload(receiver, many(Array.from({ length: 11 }, (_, i) => ({ name: `f${i}.csv`, content: "a\n1\n" })))).catch((e) => e.response)
+      expect(eleven.status).toBe(400)
+      expect(eleven.data.message).toContain("at most 10 files")
+      const big = Buffer.alloc(9 * 1024 * 1024, 0x61)
+      const together = await upload(receiver, many(Array.from({ length: 6 }, (_, i) => ({ name: `big${i}.csv`, content: big })))).catch((e) => e.response)
+      expect(together.status).toBe(400)
+      expect(together.data.message).toContain("50 MB together")
+    })
+
+    it("reads a real PDF sent as a form file, byte for byte", async () => {
+      const automation = await create("uploaded_pdf", { max_pages: 3 })
+      const pdf = readFileSync(join(__dirname, "../../src/nodes/__tests__/fixtures/invoice.pdf"))
+      const { data } = await upload(automation, many([{ name: "invoice.pdf", content: pdf, type: "application/pdf" }]))
+      expect(data.run.error ?? null).toBeNull()
+      const output = await nodeOutput(automation, data.run.id, "file")
+      expect(output).toMatchObject({ page_count: 4, truncated: true, has_text: true })
+      expect(output.pages[0].text).toBe("Invoice 1042\nTotal: 48.40 USD")
+      expect(Buffer.compare(await stored(data.file.id), pdf)).toBe(0)
+    })
+
+    it("makes a CSV and an Excel file from data, keeps them in the File Module and gives back their ids", async () => {
+      const automation = await createGraph({
+        nodes: [
+          { id: "trigger", name: "Trigger", type: "trigger" },
+          { id: "csv", name: "CSV", type: "convert_to_file", parameters: { format: "csv", items: "={{ $trigger.data.rows }}", columns: ["sku", "name", "qty"], filename: "orders" } },
+          { id: "xlsx", name: "Excel", type: "convert_to_file", parameters: { format: "xlsx", items: "={{ $trigger.data.rows }}", columns: ["sku", "name", "qty"], filename: "orders", sheet_name: "Orders" } },
+        ],
+        connections: [{ source: "trigger", target: "csv" }, { source: "csv", target: "xlsx" }],
+      })
+      const rows = [{ sku: "A-1", name: "Café ünï – 日本", qty: 3 }, { sku: "B-2", name: "=SUM(A1)", qty: 4.5 }]
+      const run = (await api.post(`/admin/automations/${automation.id}/run`, { data: { rows } }, adminHeaders)).data.run
+      expect(run.status).toBe("success")
+      const csv = await nodeOutput(automation, run.id, "csv")
+      expect((await stored(csv.file.id)).toString("utf8")).toBe("sku,name,qty\r\nA-1,Café ünï – 日本,3\r\nB-2,'=SUM(A1),4.5\r\n")
+      const xlsx = await nodeOutput(automation, run.id, "xlsx")
+      expect(xlsx.file.filename).toBe("orders.xlsx")
+      const book = await readXlsx(await stored(xlsx.file.id))
+      expect(book.sheet).toBe("Orders")
+      expect(book.rows).toEqual([["sku", "name", "qty"], ["A-1", "Café ünï – 日本", "3"], ["B-2", "=SUM(A1)", "4.5"]])
     })
 
     it("is for signed-in admin users only", async () => {

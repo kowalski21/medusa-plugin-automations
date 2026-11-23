@@ -8,8 +8,9 @@ import { dateTimeNode } from "./builtin/date-time"
 import { noOpNode } from "./builtin/no-op"
 import { postgresQueryNode } from "./builtin/postgres-query"
 import { postgresBackupNode } from "./builtin/postgres-backup"
+import { convertToFileNode } from "./builtin/convert-to-file"
 import { fileUploadNode } from "./builtin/file-upload"
-import { uploadedCsvNode, uploadedFileNode } from "./builtin/uploaded-file"
+import { uploadedCsvNode, uploadedFileNode, uploadedFilesNode, uploadedPdfNode } from "./builtin/uploaded-file"
 import { s3UploadNode } from "./builtin/s3-upload"
 import { approvalNode } from "./builtin/approval"
 import { emitEventNode } from "./builtin/emit-event"
@@ -111,7 +112,10 @@ registerNode(codeNode)
 registerNode(postgresQueryNode)
 registerNode(postgresBackupNode)
 registerNode(fileUploadNode)
+registerNode(convertToFileNode)
 registerNode(uploadedFileNode)
+registerNode(uploadedFilesNode)
+registerNode(uploadedPdfNode)
 registerNode(uploadedCsvNode)
 registerNode(s3UploadNode)
 registerNode(removeDuplicatesNode)

@@ -15,16 +15,37 @@ const refuse = (node: string, message: string): never => {
   throw new MedusaError(MedusaError.Types.INVALID_DATA, `${node}: ${message}`)
 }
 
-/** The file the run was started with. Only a run an admin user started by hand carries one: a webhook cannot name a stored file. */
-function fileOf(node: string, args: NodeExecuteArgs<any>): UploadedFile {
-  const given = args.parameters.file ?? (isObject(args.trigger?.data) ? (args.trigger.data as Record<string, unknown>).file : undefined)
-  if (args.parameters.file === undefined && args.trigger?.type !== "manual") {
-    return refuse(node, "a file only comes with a run an admin user starts with an upload")
+/** What a run was started with: the files an admin user uploaded to it. A webhook, a schedule or an event carries none. */
+function uploadedFiles(args: NodeExecuteArgs<any>): UploadedFile[] {
+  const data = isObject(args.trigger?.data) ? (args.trigger.data as Record<string, unknown>) : {}
+  if (args.trigger?.type !== "manual") return []
+  const found = new Map<string, UploadedFile>()
+  for (const entry of [data.file, ...(Array.isArray(data.files) ? data.files : [])]) {
+    if (isObject(entry) && typeof entry.id === "string" && typeof entry.filename === "string" && !found.has(entry.id)) {
+      found.set(entry.id, { id: entry.id, filename: entry.filename, mime_type: String(entry.mime_type ?? "application/octet-stream"), size_bytes: Number(entry.size_bytes) || 0 })
+    }
   }
-  if (!isObject(given) || typeof given.id !== "string" || typeof given.filename !== "string") {
-    return refuse(node, "no file came with this run. Start it from the editor's Test run with a file, or POST one to /admin/automations/<id>/upload")
+  return [...found.values()]
+}
+
+/**
+ * The file this node works on: the one named in its `file` setting, or the first the run was started with. Either way it has
+ * to be one of the files uploaded to this run, and its details are the ones recorded at upload, so data from a webhook or from
+ * an earlier node cannot point it at some other stored file.
+ */
+export function fileOf(node: string, args: NodeExecuteArgs<any>): UploadedFile {
+  const uploaded = uploadedFiles(args)
+  const wanted = args.parameters.file
+  if (!uploaded.length) {
+    return refuse(node, args.trigger?.type === "manual"
+      ? "no file came with this run. Start it from the editor's Test run with a file, or POST one to /admin/automations/<id>/upload"
+      : "a file only comes with a run an admin user starts with an upload")
   }
-  return { id: given.id, filename: given.filename, mime_type: String(given.mime_type ?? "application/octet-stream"), size_bytes: Number(given.size_bytes) || 0 }
+  if (wanted === undefined || wanted === null || wanted === "") return uploaded[0]
+  const id = typeof wanted === "string" ? wanted : isObject(wanted) && typeof wanted.id === "string" ? wanted.id : undefined
+  const match = uploaded.find((file) => file.id === id)
+  if (!match) return refuse(node, "that is not one of the files uploaded to this run")
+  return match
 }
 
 async function readBuffer(node: string, args: NodeExecuteArgs<any>, file: UploadedFile, accepts: (name: string, mime: string) => boolean, what: string) {
@@ -146,6 +167,98 @@ export const uploadedCsvNode: NodeDefinition<CsvParameters> = {
     return {
       output: { file: { ...file, kept }, ...(sheet ?? {}), rows, count: rows.length, columns, ...(text.length <= MAX_TEXT_CHARS ? { text } : {}), fields: fieldsOf(args) },
       logs: [`received ${file.filename}: ${rows.length} row(s)${sheet ? ` from sheet "${sheet.sheet}"` : ""}${kept ? "" : ", deleted after reading"}`],
+    }
+  },
+}
+
+type FilesParameters = { allowed_extensions?: string; min_files?: number }
+
+export const uploadedFilesNode: NodeDefinition<FilesParameters> = {
+  type: "uploaded_files",
+  label: "Uploaded Files",
+  description: "Lists the files an admin user uploaded to start this automation (up to 10), without reading them. Loop over `files`, and give each node inside the loop file: ={{ $json }}.",
+  parameters: {
+    type: "object",
+    properties: {
+      allowed_extensions: { type: "string", title: "Allowed file types", description: "File extensions, comma separated, such as csv,xlsx. The run is refused if a file is of another type. Leave empty to accept any." },
+      min_files: { type: "number", title: "At least this many files", description: "Refuses an upload with fewer. Defaults to 1." },
+    },
+  },
+  check: ({ min_files }) => (typeof min_files === "number" && (!Number.isInteger(min_files) || min_files < 1 || min_files > 10) ? ["parameters.min_files: use a whole number from 1 to 10"] : []),
+  execute: async (args) => {
+    const files = uploadedFiles(args)
+    if (!files.length) return refuse("uploaded_files", args.trigger?.type === "manual" ? "no files came with this run" : "files only come with a run an admin user starts with an upload")
+    const wanted = (args.parameters.allowed_extensions ?? "").split(",").map((e) => e.trim().replace(/^\./, "").toLowerCase()).filter(Boolean)
+    const wrong = wanted.length ? files.filter((file) => !wanted.includes(extname(file.filename).slice(1).toLowerCase())) : []
+    if (wrong.length) refuse("uploaded_files", `${wrong.map((file) => `"${file.filename}"`).join(", ")} ${wrong.length === 1 ? "is" : "are"} not of the allowed types (${wanted.join(", ")})`)
+    if (files.length < (args.parameters.min_files ?? 1)) refuse("uploaded_files", `${files.length} file(s) came, at least ${args.parameters.min_files} are needed`)
+    return { output: { files, count: files.length, fields: fieldsOf(args) }, logs: [`received ${files.length} file(s): ${files.map((file) => file.filename).join(", ")}`] }
+  },
+}
+
+const PDF_TIMEOUT_MS = 30_000
+const MAX_PDF_PAGES = 200
+
+type PdfParameters = { max_pages?: number; keep_file?: boolean; file?: unknown }
+
+export const uploadedPdfNode: NodeDefinition<PdfParameters> = {
+  type: "uploaded_pdf",
+  label: "Uploaded PDF",
+  description: "Receives a PDF an admin user uploads and reads its text, page by page. A scanned PDF that is only pictures has no text to read: this does not do OCR.",
+  parameters: {
+    type: "object",
+    properties: {
+      max_pages: { type: "number", default: 50, "x-show-default": true, title: "Most pages to read", description: `From the first page. Up to ${MAX_PDF_PAGES}. \`page_count\` still says how many the PDF has.` },
+      keep_file: keepFile,
+      file: { title: "File", description: "Leave empty to use the file this run was started with ($trigger.data.file). Inside a loop over Uploaded Files, use ={{ $json }}." },
+    },
+  },
+  check: ({ max_pages }) => (typeof max_pages === "number" && (!Number.isInteger(max_pages) || max_pages < 1 || max_pages > MAX_PDF_PAGES) ? [`parameters.max_pages: use a whole number from 1 to ${MAX_PDF_PAGES}`] : []),
+  execute: async (args) => {
+    const file = fileOf("uploaded_pdf", args)
+    const maxPages = args.parameters.max_pages ?? 50
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_PDF_PAGES) refuse("uploaded_pdf", `most pages must be a whole number from 1 to ${MAX_PDF_PAGES}`)
+    const buffer = await readBuffer("uploaded_pdf", args, file, (name, mime) => extname(name).toLowerCase() === ".pdf" || /pdf/i.test(mime), "a PDF")
+    if (buffer.subarray(0, 1024).indexOf("%PDF-") === -1) refuse("uploaded_pdf", `"${file.filename}" is not a PDF`)
+
+    // The parser reads untrusted files: PDF.js's font evaluation is switched off, and a file that takes too long is given up on.
+    // loaded here, not at start-up: it brings PDF.js and a native canvas with it
+    const { PDFParse } = require("pdf-parse") as typeof import("pdf-parse")
+    const parser = new PDFParse({ data: new Uint8Array(buffer), isEvalSupported: false } as any)
+    let pages: { page: number; text: string }[]
+    let pageCount: number
+    try {
+      const reading = (async () => {
+        const info = await parser.getInfo()
+        const text = await parser.getText({ first: maxPages })
+        return { total: info.total as number, pages: text.pages.map((entry: { num: number; text: string }) => ({ page: entry.num, text: entry.text.trim() })) }
+      })()
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new MedusaError(MedusaError.Types.INVALID_DATA, `uploaded_pdf: reading took longer than ${PDF_TIMEOUT_MS / 1000} seconds`)), PDF_TIMEOUT_MS).unref())
+      const result = await Promise.race([reading, timeout])
+      pages = result.pages
+      pageCount = result.total
+    } catch (error: any) {
+      if (error instanceof MedusaError) throw error
+      return refuse("uploaded_pdf", /password/i.test(String(error?.name) + String(error?.message)) ? "the PDF is password protected" : `the PDF could not be read (${String(error?.message ?? error).slice(0, 120)})`)
+    } finally {
+      await parser.destroy().catch(() => undefined)
+    }
+
+    let text = pages.map((entry) => entry.text).join("\n\n")
+    let truncated = pages.length < pageCount
+    if (text.length > MAX_TEXT_CHARS) {
+      // a run keeps what a node returns, so very long text is cut at a page boundary
+      let used = 0
+      const keep = pages.filter((entry) => (used += entry.text.length + 2) <= MAX_TEXT_CHARS)
+      pages = keep
+      text = keep.map((entry) => entry.text).join("\n\n")
+      truncated = true
+    }
+    const kept = await finish(args, file, args.parameters.keep_file)
+    const hasText = text.trim().length > 0
+    return {
+      output: { file: { ...file, kept }, page_count: pageCount, pages, text, has_text: hasText, truncated, fields: fieldsOf(args) },
+      logs: [`read ${pages.length} of ${pageCount} page(s) of ${file.filename}${hasText ? "" : "; it has no text (a scan?)"}${truncated ? "; the rest was left out" : ""}`],
     }
   },
 }

@@ -20,9 +20,9 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
   const [parseError, setParseError] = useState<string | null>(null)
   const run = useRunAutomation(automation.id)
   const upload = useUploadRun(automation.id)
-  const [file, setFile] = useState<File | null>(null)
+  const [files, setFiles] = useState<File[]>([])
   const picker = useRef<HTMLInputElement>(null)
-  const receivesFile = (automation.graph?.nodes ?? []).some((node) => node.type === "uploaded_file" || node.type === "uploaded_csv")
+  const receivesFile = (automation.graph?.nodes ?? []).some((node) => ["uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf"].includes(node.type))
 
   const start = () => {
     let data: unknown
@@ -33,10 +33,10 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
       return
     }
     setParseError(null)
-    if (file) {
+    if (files.length) {
       // Only the form's text fields travel with a file; the file itself is $trigger.data.file.
       const fields = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
-      upload.mutate({ file, fields }, { onSuccess: ({ run: started }) => onStarted(started) })
+      upload.mutate({ files, fields }, { onSuccess: ({ run: started }) => onStarted(started) })
       return
     }
     run.mutate(data, { onSuccess: ({ run: started }) => onStarted(started) })
@@ -73,24 +73,32 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
       {receivesFile && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <Label size="small" weight="plus">
-            File to upload
+            Files to upload
           </Label>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input ref={picker} type="file" style={{ display: "none" }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              style={{ display: "none" }}
+              onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 10))}
+            />
             <Button size="small" variant="secondary" onClick={() => picker.current?.click()}>
-              {file ? "Choose another file" : "Choose a file"}
+              {files.length ? "Choose other files" : "Choose files"}
             </Button>
-            {file && (
-              <Text size="small">
-                {file.name} ({Math.ceil(file.size / 1024)} KB){" "}
-                <button type="button" className="text-ui-fg-interactive" onClick={() => { setFile(null); if (picker.current) picker.current.value = "" }}>
-                  remove
-                </button>
-              </Text>
+            {files.length > 0 && (
+              <button type="button" className="text-ui-fg-interactive" onClick={() => { setFiles([]); if (picker.current) picker.current.value = "" }}>
+                <Text size="small">remove</Text>
+              </button>
             )}
           </div>
+          {files.map((f) => (
+            <Text key={f.name + f.size} size="small">
+              {f.name} ({Math.ceil(f.size / 1024)} KB)
+            </Text>
+          ))}
           <Text size="xsmall" className="text-ui-fg-muted">
-            Up to 10 MB. The file is kept in the File Module and comes in as <code>$trigger.data.file</code>; the JSON above is sent as the form's other fields (<code>$trigger.data.fields</code>).
+            Up to 10 files, 10 MB each and 50 MB together. They are kept in the File Module. The first is <code>$trigger.data.file</code>, all of them are <code>$trigger.data.files</code>; the JSON above is sent as the form's other fields (<code>$trigger.data.fields</code>).
           </Text>
         </div>
       )}

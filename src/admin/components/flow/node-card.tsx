@@ -77,8 +77,8 @@ const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
   if (type.startsWith("inventory_")) return "data"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
-  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "compression", "extract_from_file", "uploaded_file", "uploaded_csv", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
-  if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload", "s3_upload"].includes(type)) return "network"
+  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "compression", "extract_from_file", "uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
+  if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload", "convert_to_file", "s3_upload"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"
 }
@@ -145,8 +145,8 @@ const iconFor = (type: string): ReactNode => {
   if (type === "code") return <CodeBranch />
   if (type === "postgres_query") return <CircleStack />
   if (type === "postgres_backup") return <CircleStack />
-  if (type === "file_upload") return <ArrowUpRightOnBox />
-  if (type === "uploaded_file" || type === "uploaded_csv") return <ListBullet />
+  if (type === "file_upload" || type === "convert_to_file") return <ArrowUpRightOnBox />
+  if (type === "uploaded_file" || type === "uploaded_files" || type === "uploaded_csv" || type === "uploaded_pdf") return <ListBullet />
   if (type === "s3_upload") return <GlobeEurope />
   if (type === "run_workflow" || type.startsWith("workflow:")) return <PlaySolid />
   return <Adjustments />

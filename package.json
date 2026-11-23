@@ -35,7 +35,7 @@
     "dev": "medusa plugin:develop",
     "db:generate": "medusa plugin:db:generate",
     "typecheck": "tsc --noEmit",
-    "test": "jest",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --config jest.integration.config.js --runInBand --forceExit"
   },
   "devDependencies": {
@@ -118,6 +118,7 @@
     "ioredis": "^5.11.1",
     "isolated-vm": "^6.2.0",
     "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5",
     "ssh2": "^1.17.0",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1"

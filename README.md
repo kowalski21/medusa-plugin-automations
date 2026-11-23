@@ -432,27 +432,41 @@ the same plus a `reason`, and follows when the agent used all its **model calls*
   for another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
   Messages API) and return `{ content, stop_reason, usage }`.
 
-### Uploaded File and Uploaded CSV nodes
+### File nodes: uploads, Excel, PDF and Convert to File
 
-An admin user can start an automation with a file. In the editor's **Test run**, a **File to upload** picker appears
-when the automation has an **Uploaded File** or **Uploaded CSV** node. The same thing is available as
-`POST /admin/automations/<id>/upload`, a multipart form with the file in a field named `file` (up to 10 MB) and any other
-text fields, for a signed-in admin user only. The file is stored in the File Module (private), and the run starts with
-`$trigger.data = { file: { id, filename, mime_type, size_bytes }, fields }`. An automation with no receiving node refuses
-an upload, and a file whose run could not start is removed again.
+An admin user can start an automation with files. In the editor's **Test run**, a **Files to upload** picker appears when the
+automation has an **Uploaded File**, **Uploaded Files**, **Uploaded CSV or Excel** or **Uploaded PDF** node. The same thing is
+`POST /admin/automations/<id>/upload`, a multipart form with the files in a field named `file` (up to 10 files, 10 MB each and
+50 MB together) and any other text fields, for a signed-in admin user only. The files are written to the File Module (private)
+as exact bytes, and the run starts with
+`$trigger.data = { file, files, fields }`: `files` lists them as `{ id, filename, mime_type, size_bytes }`, `file` is the first, and
+`fields` are the form's text fields. An automation with no receiving node refuses an upload, and if the run cannot start the files
+are removed again.
 
 - **Uploaded File** takes any file: allowed extensions, a size limit, and the text when it is UTF-8 text.
+- **Uploaded Files** lists the files without reading them (`files`, `count`), and can require types or a minimum count. To
+  handle each one, **Loop over items** over `{{ $json.files }}` and give the node inside the loop `file: ={{ $json }}`.
+  A node that is given a file must be given one uploaded to this run, whatever its source; its details are the ones recorded at
+  upload.
 - **Uploaded CSV or Excel** reads a CSV (comma, semicolon or tab) or an `.xlsx` workbook into `rows`, `columns` and `count`,
   and refuses a file that lacks a required column or has no rows. For Excel, choose a `sheet` by name or position (the first
   visible sheet by default); `sheets` lists them. A date comes as Excel's serial number, a formula as the value Excel last
   saved, and an entirely empty column is left out. An old `.xls` file is refused: save it as `.xlsx` or CSV. A workbook that
   expands past 50 MB is refused. Its `text` goes to a **CSV Source** of Inventory Sync, Price Sync or Product Import:
   `text: ={{ $('Uploaded CSV').json.text }}`. The "Upload a stock CSV" template wires that up.
-- **Keep the file** (on by default) leaves the upload in the File Module. Turn it off and the node deletes the file once it
-  has read it. A file the node refuses stays, so a bad upload can be looked at.
-- Only a run an admin user starts by hand carries a file. A webhook, schedule or event cannot name a stored file, and these
+- **Uploaded PDF** reads the text of up to 200 pages (`pages`, `text`, `page_count`). A scanned PDF has no text to read and
+  comes out with `has_text: false`: there is no OCR. A password-protected or damaged PDF is refused, and so is one that takes more
+  than 30 seconds.
+- **Convert to File** turns data into a file: a list into **CSV** or **Excel**, any data into **JSON**, or text into a text
+  file. Name the `columns` when their order matters (data stored in the database comes back with its fields shortest name first).
+  CSV text starting with `=`, `+`, `-` or `@` gets a leading quote unless you turn that off, and in Excel it is always stored as
+  text. The file is kept in the File Module (private or public); its `id` goes to the next node, and the text formats also come
+  out as `text`. Excel files are always kept.
+- **Keep the file** (on by default, on the Uploaded nodes) leaves the upload in the File Module. Turn it off and the node deletes
+  the file once it has read it. A file the node refuses stays, so a bad upload can be looked at.
+- Only a run an admin user starts by hand carries files. A webhook, schedule or event cannot name a stored file, and these
   nodes refuse such a run.
-- There is no new trigger type: an upload is a manual run with a file. A public, token-based upload URL is not offered.
+- There is no new trigger type: an upload is a manual run with files. A public, token-based upload URL is not offered.
 
 ### PostgreSQL query node
 

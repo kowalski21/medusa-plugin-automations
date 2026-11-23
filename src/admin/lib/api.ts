@@ -254,13 +254,13 @@ export const useRunAutomation = (id: string) => {
   })
 }
 
-/** Starts the saved automation with a file the person chose. `fields` are sent as the form's other text fields. */
+/** Starts the saved automation with the files the person chose (up to 10). `fields` are sent as the form's other text fields. */
 export const useUploadRun = (id: string) => {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ file, fields }: { file: File; fields?: Record<string, unknown> }) => {
+    mutationFn: ({ files, fields }: { files: File[]; fields?: Record<string, unknown> }) => {
       const body = new FormData()
-      body.append("file", file)
+      for (const file of files) body.append("file", file)
       for (const [key, value] of Object.entries(fields ?? {})) body.append(key, typeof value === "string" ? value : JSON.stringify(value))
       return sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/upload`, { method: "POST", body })
     },
