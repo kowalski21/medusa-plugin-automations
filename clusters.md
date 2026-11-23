@@ -85,7 +85,7 @@ Same source/mapping/validator pattern with a different write target:
 - `syncHash`, `isPreviewToken` and the `SyncBatch<Row>` type (`{ rows, row_numbers }`, what validators receive).
 - A sub-node's `attachmentKind` can be a string or an array, so one reusable node (such as Row Count Sanity) can attach to several roots' ports. Port kinds stay namespaced per root (`inventory-validator`).
 
-Medusa cannot nest conditions in a workflow, so `writes` is a list of `{ name, applies, run }` steps, each a top-level condition. Product Import uses four, one per core workflow it calls. A product's fields and variants are written through separate workflows on purpose: updating a product with a `variants` list replaces its variants, so one missing from the feed would be deleted.
+Conditions are `when(...).then(...)` blocks, and Medusa cannot nest one inside another: `when` keeps its state in a single global that the inner call overwrites and deletes, so the outer `.then` throws `Cannot read properties of undefined (reading 'steps')`. `writes` is therefore a list of `{ name, applies, run }` entries, and the factory gives each its own top-level `when`, one after another. Product Import uses four, one per core workflow it calls. A product's fields and variants are written through separate workflows on purpose: updating a product with a `variants` list replaces its variants, so one missing from the feed would be deleted.
 
 ## Framework work needed
 

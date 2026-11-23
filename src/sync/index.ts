@@ -66,8 +66,9 @@ type SyncWorkflowConfig<Snapshot, Change, Write> = {
   staleMessage: string
   /**
    * The writes to run, in order. Each runs as a step of the workflow only when `applies` says the plan
-   * has something for it, for example `someWorkflow.runAsStep({ input: write })`. Medusa cannot nest
-   * conditions, so a sync that writes through several workflows lists them here.
+   * has something for it, for example `someWorkflow.runAsStep({ input: write })`. A `when` cannot be nested
+   * inside another (the inner one overwrites the outer's state), so a sync that writes through several
+   * workflows lists them here and each gets its own top-level `when`.
    */
   writes: { name: string; applies(write: Write): boolean; run(write: Write): void }[]
 }
