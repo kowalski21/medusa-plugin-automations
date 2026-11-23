@@ -1,0 +1,66 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "Inventory Sync example — Guarded stock preview",
+  "description": "Manual preview of a CSV stock feed, guarded by Row Count Sanity (1 to 100 rows) and Delta Limit (no level may move by more than 50%, ignoring changes of 5 units or fewer). Run it with trigger data {\"stock_location_id\": \"sloc_...\", \"csv\": \"sku,quantity\\nSKU-1,10\"}. Preview never writes stock.",
+  "trigger_type": "manual",
+  "execution_mode": "simple",
+  "graph": {
+    "nodes": [
+      { "id": "trigger", "name": "Manual trigger", "type": "trigger" },
+      {
+        "id": "sync",
+        "name": "Inventory Sync",
+        "type": "inventory_sync",
+        "parameters": { "operation": "preview" }
+      },
+      {
+        "id": "csv",
+        "name": "CSV Source",
+        "type": "inventory_csv_source",
+        "parameters": { "text": "={{ $trigger.data.csv }}" }
+      },
+      {
+        "id": "mapping",
+        "name": "Warehouse Mapping",
+        "type": "inventory_warehouse_mapping",
+        "parameters": { "stock_location_id": "={{ $trigger.data.stock_location_id }}" }
+      },
+      {
+        "id": "rows",
+        "name": "Row Count Sanity",
+        "type": "inventory_row_count",
+        "parameters": { "minimum": 1, "maximum": 100 }
+      },
+      {
+        "id": "delta",
+        "name": "Delta Limit",
+        "type": "inventory_delta_limit",
+        "parameters": { "max_change_percent": 50, "ignore_change_up_to": 5 }
+      },
+      { "id": "review", "name": "Review proposed changes", "type": "no_op" },
+      { "id": "rejected", "name": "Review rejected rows", "type": "no_op" }
+    ],
+    "connections": [
+      { "source": "trigger", "target": "sync" },
+      { "source": "sync", "target": "review", "output": "preview" },
+      { "source": "sync", "target": "rejected", "output": "rejected" }
+    ],
+    "attachments": [
+      { "source": "csv", "target": "sync", "port": "source" },
+      { "source": "mapping", "target": "sync", "port": "mapping" },
+      { "source": "rows", "target": "sync", "port": "validators" },
+      { "source": "delta", "target": "sync", "port": "validators" }
+    ]
+  },
+  "layout": {
+    "trigger": { "x": 0, "y": 0 },
+    "sync": { "x": 300, "y": 0 },
+    "csv": { "x": 130, "y": 200 },
+    "mapping": { "x": 280, "y": 200 },
+    "rows": { "x": 430, "y": 200 },
+    "delta": { "x": 580, "y": 200 },
+    "review": { "x": 620, "y": -120 },
+    "rejected": { "x": 620, "y": 60 }
+  }
+}
