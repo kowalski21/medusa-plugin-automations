@@ -5,7 +5,7 @@ import { getNode } from "../registry"
 // What Medusa returns once an order-level total is requested: the Shirt has a 4.00 discount and 10% tax on 36.00.
 const order = (id: string, extra: Record<string, unknown> = {}) => ({
   id, display_id: 1, created_at: "2026-11-02T10:00:00.000Z", status: "pending", email: "a@example.com", currency_code: "usd",
-  total: 48.4, tax_total: 3.9, discount_subtotal: 4, shipping_subtotal: 3,
+  total: 48.4, tax_total: 3.9, discount_subtotal: 4, shipping_subtotal: 3, summary: { paid_total: 48.4, refunded_total: "5" },
   items: [
     { variant_sku: "S-1", title: "Shirt", quantity: 2, unit_price: 20, subtotal: 40, discount_subtotal: 4, tax_total: 3.6, total: 39.6 },
     { variant_sku: null, title: "Gift", quantity: 1, unit_price: "5.5", subtotal: "5.5", discount_subtotal: 0, tax_total: 0, total: "5.5" },
@@ -27,16 +27,21 @@ describe("readOrders", () => {
     expect(result.rows).toHaveLength(3)
     expect(result.rows[0]).toEqual({
       order_id: "o1", display_id: 1, created_at: "2026-11-02T10:00:00.000Z", status: "pending", currency_code: "usd", sku: "S-1", item_title: "Shirt", quantity: 2, unit_price: 20,
-      line_subtotal: 40, line_discount: 4, line_tax: 3.6, line_total: 39.6, order_shipping: 3, order_discount: 4, order_tax: 3.9, order_total: 48.4,
+      line_subtotal: 40, line_discount: 4, line_tax: 3.6, line_total: 39.6, order_shipping: 3, order_discount: 4, order_tax: 3.9, order_total: 48.4, order_paid: 48.4, order_refunded: 5,
     })
-    expect(result.rows[1]).toMatchObject({ sku: "", unit_price: 5.5, line_subtotal: 5.5, line_total: 5.5, order_shipping: "", order_discount: "", order_tax: "", order_total: "" })
+    expect(result.rows[1]).toMatchObject({ sku: "", unit_price: 5.5, line_subtotal: 5.5, line_total: 5.5, order_shipping: "", order_discount: "", order_tax: "", order_total: "", order_paid: "", order_refunded: "" })
     expect(result.rows[2]).toMatchObject({ order_id: "o2", sku: "", quantity: "", unit_price: "", line_total: "", order_total: 48.4 })
     // Adding up a column never counts an order twice, and the order total is the lines plus shipping.
     const sum = (column: string) => result.rows.slice(0, 2).reduce((total: number, row: any) => total + (Number(row[column]) || 0), 0)
     expect(sum("order_total")).toBe(48.4)
     expect(Math.round((sum("line_total") + 3 * 1.1) * 100) / 100).toBe(48.4)
-    expect(container.calls[0].fields).toEqual(expect.arrayContaining(["total", "items.total", "items.discount_subtotal"]))
+    expect(container.calls[0].fields).toEqual(expect.arrayContaining(["total", "items.total", "items.discount_subtotal", "summary.paid_total", "summary.refunded_total"]))
     expect(container.calls[0].fields).not.toContain("email")
+  })
+  it("leaves paid and refunded blank when the order has no summary", async () => {
+    const result = await readOrders(store([order("o1", { summary: undefined })]), options) as any
+    expect(result.rows[0]).toMatchObject({ order_total: 48.4, order_paid: "", order_refunded: "" })
+    expect(result.columns.slice(-2)).toEqual(["order_paid", "order_refunded"])
   })
   it("rounds every amount to the currency's decimals", async () => {
     const odd = (currency_code: string) => order("o1", { currency_code, total: 0.1 + 0.2, items: [{ variant_sku: "X", title: "X", quantity: 3, unit_price: 0.1, subtotal: 0.1 * 3, discount_subtotal: 0, tax_total: 0, total: 0.1 * 3 }] })

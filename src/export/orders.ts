@@ -12,7 +12,7 @@ export type OrderExportOptions = {
 }
 
 export const ORDER_COLUMNS = ["order_id", "display_id", "created_at", "status", "currency_code", "sku", "item_title", "quantity", "unit_price",
-  "line_subtotal", "line_discount", "line_tax", "line_total", "order_shipping", "order_discount", "order_tax", "order_total"]
+  "line_subtotal", "line_discount", "line_tax", "line_total", "order_shipping", "order_discount", "order_tax", "order_total", "order_paid", "order_refunded"]
 
 const PAGE_SIZE = 100
 
@@ -31,7 +31,7 @@ const round = (amount: number, currency: string) => {
  * Reads orders a page at a time, oldest first, and writes one row per line item. Amounts are in the
  * currency's major unit and rounded to its decimals. Per line: `line_subtotal` (unit price times quantity),
  * `line_discount` (before tax), `line_tax` and `line_total` (subtotal minus discount plus tax). Per order, on its
- * first row only: shipping (before tax), discount, tax and the order total. An order without items gets one row with blank item fields. Returns
+ * first row only: shipping (before tax), discount, tax, the order total, and what was paid and refunded (from the order's transactions). An order without items gets one row with blank item fields. Returns
  * `{ tooMany: true }` as soon as the rows pass `maxRows`, instead of cutting the export short.
  */
 export async function readOrders(container: MedusaContainer, options: OrderExportOptions) {
@@ -43,7 +43,7 @@ export async function readOrders(container: MedusaContainer, options: OrderExpor
   }
   // Asking for an order-level total is what makes Medusa compute the totals, for the items too.
   const fields = ["id", "display_id", "created_at", "status", "currency_code", ...(options.includeEmail ? ["email"] : []),
-    "total", "tax_total", "discount_subtotal", "shipping_subtotal",
+    "total", "tax_total", "discount_subtotal", "shipping_subtotal", "summary.paid_total", "summary.refunded_total",
     "items.variant_sku", "items.title", "items.quantity", "items.unit_price", "items.subtotal", "items.discount_subtotal", "items.tax_total", "items.total"]
   const rows: CatalogRow[] = []
   let orders = 0
@@ -63,6 +63,7 @@ export async function readOrders(container: MedusaContainer, options: OrderExpor
           line_subtotal: amount(item.subtotal), line_discount: amount(item.discount_subtotal), line_tax: amount(item.tax_total), line_total: amount(item.total),
           order_shipping: first ? amount(order.shipping_subtotal) : "", order_discount: first ? amount(order.discount_subtotal) : "",
           order_tax: first ? amount(order.tax_total) : "", order_total: first ? amount(order.total) : "",
+          order_paid: first ? amount(order.summary?.paid_total) : "", order_refunded: first ? amount(order.summary?.refunded_total) : "",
         })
       })
       if (rows.length > options.maxRows) return { tooMany: true as const }

@@ -349,9 +349,12 @@ rounded to its decimals:
   `item_title`, `quantity`, `unit_price`.
 - Line amounts, as Medusa computes them: `line_subtotal` (unit price times quantity), `line_discount`
   (the discount before tax), `line_tax` and `line_total`, which is subtotal minus discount plus tax.
-- Order amounts: `order_shipping` (before tax), `order_discount`, `order_tax` and `order_total`. They
+- Order amounts: `order_shipping` (before tax), `order_discount`, `order_tax`, `order_total`, `order_paid` and
+  `order_refunded`. They
   are on the **first row of each order only** and blank on its other rows, so adding up a column never
-  counts an order twice. `order_total` is the lines plus shipping, with tax included.
+  counts an order twice. `order_total` is the lines plus shipping, with tax included. `order_paid` and
+  `order_refunded` are the order's payment and refund transactions added up (Medusa's summary totals), so an order
+  paid in part shows less than its total, and one with no payment shows 0.
 
 - **Created since** (included) and **Created before** (not included) take a date such as `2026-11-01`
   or a timestamp, so back-to-back exports never repeat or skip an order. **Order status** narrows
@@ -360,7 +363,7 @@ rounded to its decimals:
   personal data. It adds an `email` column.
 - The totals are Medusa's own, the ones the admin shows, so they follow your tax and discount setup. Medusa's
   `discount_total` includes tax on the discount, so the export uses the amount before tax to keep
-  `line_total` = subtotal - discount + tax. Paid and refunded amounts are not included.
+  `line_total` = subtotal - discount + tax.
 - As with Catalog Export, it is **rejected, never cut short**, if there are more rows than **Maximum
   rows** (10,000 by default, up to 50,000) or the file is over 10 MB, and nothing is sent. Narrow the
   dates to export a busy period in parts.
