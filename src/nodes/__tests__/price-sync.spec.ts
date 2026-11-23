@@ -1,6 +1,6 @@
 import "../index"
 import { getNode } from "../registry"
-import { planPriceSync, priceKey } from "../../price-sync/plan"
+import { findPriceList, planPriceSync, priceKey } from "../../price-sync/plan"
 import { normalizePriceRows } from "../builtin/price-sync"
 
 const row = (sku: string, currency_code: string, amount: number, min_quantity: number | null = null, max_quantity: number | null = null) =>
@@ -21,12 +21,16 @@ const listPrice = (id: string, price_set_id: string, amount: number, extra: Reco
   ({ id, price_set_id, amount, currency_code: "usd", min_quantity: null, max_quantity: null, price_list_id: "plist_1", rules_count: 0, ...extra })
 const defaultListPrices = () => [listPrice("price_A_list", "ps_A", 100)]
 
-const containerWith = (listPrices = defaultListPrices(), lists = [{ id: "plist_1" }], currencies = ["usd", "eur"]) => ({
+const containerWith = (listPrices = defaultListPrices(), lists: { id: string; title?: string }[] = [{ id: "plist_1", title: "Spring" }], currencies = ["usd", "eur"]) => ({
   resolve: (key: string) => key === "currency"
     ? { listCurrencies: async () => currencies.map((code) => ({ code })) }
     : key === "pricing"
       ? { listPrices: async (filter: any) => listPrices.filter((price) => filter.price_list_id.includes(price.price_list_id) && filter.price_set_id.includes(price.price_set_id)) }
-      : { graph: async ({ entity }: any) => ({ data: entity === "price_list" ? lists : baseVariants() }) },
+      : { graph: async ({ entity, filters }: any) => ({
+        data: entity === "price_list"
+          ? lists.filter((list) => (!filters?.id || list.id === filters.id) && (!filters?.title || list.title === filters.title))
+          : baseVariants(),
+      }) },
 }) as any
 
 const run = async (type: string, parameters: Record<string, unknown>, input: unknown, container: any = {}) =>
@@ -98,6 +102,61 @@ describe("price_bounds", () => {
   it("needs a bound, and a consistent pair", async () => {
     await expect(run("price_bounds", {}, batch([]))).rejects.toThrow("set a minimum")
     await expect(run("price_bounds", { minimum: 5, maximum: 1 }, batch([]))).rejects.toThrow("cannot be below")
+  })
+})
+
+describe("planPriceSync with a list named by title", () => {
+  const spring = { title: "Spring", description: "Created by Price Sync", status: "draft" as const }
+  const byTitle = (title: string, rows: ReturnType<typeof row>[]) => ({ price_list_id: null, price_list: { ...spring, title }, rows })
+  it("uses the single existing list with that title", async () => {
+    const plan = await planPriceSync(byTitle("Spring", [row("A", "usd", 110)]), containerWith())
+    expect(plan.issues).toEqual([])
+    expect(plan.write).toMatchObject({ id: "plist_1", create_list: null })
+    expect(plan.changes[0]).toMatchObject({ action: "update", previous_amount: 100 })
+  })
+  it("creates the list with all of its prices when there is none", async () => {
+    const plan = await planPriceSync(byTitle("Summer", [row("A", "usd", 110), row("B", "usd", 60)]), containerWith())
+    expect(plan.issues).toEqual([])
+    expect(plan.changes.map(({ action }) => action)).toEqual(["create", "create"])
+    expect(plan.write.id).toBeNull()
+    expect(plan.write.create).toEqual([])
+    expect(plan.write.create_list).toMatchObject({ title: "Summer", description: "Created by Price Sync", status: "draft" })
+    expect(plan.write.create_list!.prices).toEqual([
+      expect.objectContaining({ variant_id: "var_A", currency_code: "usd", amount: 110 }),
+      expect.objectContaining({ variant_id: "var_B", amount: 60 }),
+    ])
+  })
+  it("rejects a title shared by several lists", async () => {
+    const lists = [{ id: "plist_1", title: "Spring" }, { id: "plist_2", title: "Spring" }]
+    expect((await planPriceSync(byTitle("Spring", [row("A", "usd", 1)]), containerWith(undefined, lists))).issues)
+      .toEqual(['2 price lists are titled "Spring". Use the price list ID instead'])
+  })
+  it("still validates the rows of a list that does not exist yet", async () => {
+    const plan = await planPriceSync(byTitle("Summer", [row("ZZ", "usd", 1)]), containerWith())
+    expect(plan.issues).toEqual(['SKU "ZZ": variant not found'])
+    expect(plan.write.create_list).toBeNull()
+  })
+  it("resolves a list for the validators and the root", async () => {
+    expect(await findPriceList({ price_list_id: "plist_1" }, containerWith())).toEqual({ id: "plist_1", issues: [] })
+    expect(await findPriceList(byTitle("Summer", []), containerWith())).toEqual({ id: null, issues: [] })
+    expect((await findPriceList({ price_list_id: null }, containerWith())).issues).toEqual(["Set a price list ID or a price list title"])
+  })
+})
+
+describe("price_delta_limit for a list that does not exist yet", () => {
+  it("compares with base prices only", async () => {
+    const result = await run("price_delta_limit", { max_change_percent: 20 }, { ...batch([row("A", "usd", 150)]), context: { price_list_id: null } }, containerWith())
+    expect(result.output.issues).toEqual([expect.stringContaining("90 to 150 changes the price by 66.7%, over the 20% limit (against the base price)")])
+  })
+})
+
+describe("price_sync parameters", () => {
+  const check = getNode("price_sync")!.check!
+  it("needs exactly one of an ID and a title", () => {
+    expect(check({} as any)).toEqual([expect.stringContaining("set a price list ID or a price list title")])
+    expect(check({ price_list_id: "a", price_list_title: "b" } as any)).toEqual([expect.stringContaining("not both")])
+    expect(check({ price_list_title: "b" } as any)).toEqual([])
+    expect(check({ price_list_id: "a" } as any)).toEqual([])
   })
 })
 

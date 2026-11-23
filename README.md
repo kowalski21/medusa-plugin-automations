@@ -190,7 +190,19 @@ imports on multiple workers need a shared Medusa Locking Module provider to seri
 
 Add **Price Sync** from the palette to preview or apply a price feed to an existing **price list**.
 It works like Inventory Sync: select its root and use the **Source**, **Mapping** and **Validators**
-menus to add nodes. Set the root's **Price list ID**.
+menus to add nodes. Name the list one of two ways:
+
+- **Price list ID** writes into an existing list.
+- **Price list title** finds the single list with that title and writes into it, or **creates it on
+  the first apply** if there is none, with the feed's prices. Later imports find the same list, so
+  one automation can keep a list up to date from the first run. Medusa does not keep titles unique,
+  so two lists with the same title reject the import: use the ID then. **New price list status**
+  (`draft` by default, so the list does not apply to the storefront until you activate it) and
+  **New price list description** apply to a list created this way.
+
+Set exactly one of the two. A preview of a list that does not exist yet shows `price_list: "create"`
+and every price as a `create`, and Price Delta Limit compares with base prices because the list
+has none. The applied output reports the list's `price_list_id`.
 
 - **Source** takes one **CSV Source** or **ERP JSON Source**, the same nodes Inventory Sync uses.
 - **Mapping** takes one **Price Mapping**. It reads `sku`, `amount` and the currency. Set one
@@ -211,7 +223,7 @@ prices for the same target. Prices that have price rules are never matched or ch
 **Preview** lists each price's previous and proposed amount, the percentage change and the action
 (`create`, `update` or `unchanged`). **Apply** writes through Medusa's batch price list workflow and
 follows `applied`; nothing outside the price list changes, so deactivating or deleting the list
-restores the previous prices. Import ID, preview token and replay behave as in Inventory Sync. Each
+restores the previous prices. Creating a list and writing its prices happen in one step. Import ID, preview token and replay behave as in Inventory Sync. Each
 run accepts up to 100 rows.
 
 ### Product Import cluster

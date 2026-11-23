@@ -11,7 +11,15 @@ export type PriceRow = {
   max_quantity: number | null
 }
 
-export type PriceSyncSnapshot = { price_list_id: string; rows: PriceRow[] }
+/** A price list found or created by title. */
+export type NewPriceList = { title: string; description: string; status: "draft" | "active" }
+
+/**
+ * `price_list_id` names an existing list. Without it, `price_list` names a list by title: the single list
+ * with that title is used, and if there is none it is created with the prices. The key is left out when an
+ * ID is used, so the snapshot (and the replay fingerprint) of an ID import does not change.
+ */
+export type PriceSyncSnapshot = { price_list_id: string | null; price_list?: NewPriceList; rows: PriceRow[] }
 
 export type PriceChange = PriceRow & {
   variant_id: string
@@ -21,10 +29,20 @@ export type PriceChange = PriceRow & {
   action: "create" | "update" | "unchanged"
 }
 
+export type PriceSyncWrite = {
+  /** The list to write into, or null when `create_list` makes it. */
+  id: string | null
+  /** A new list with all of its prices, for the first apply of a list named by title. */
+  create_list: (NewPriceList & { prices: BatchPriceListPricesWorkflowDTO["create"] }) | null
+  create: BatchPriceListPricesWorkflowDTO["create"]
+  update: BatchPriceListPricesWorkflowDTO["update"]
+  delete: string[]
+}
+
 export type PriceSyncPlan = {
   changes: PriceChange[]
   issues: string[]
-  write: BatchPriceListPricesWorkflowDTO
+  write: PriceSyncWrite
 }
 
 type ExistingPrice = {
@@ -62,7 +80,7 @@ const toExisting = (price: any): ExistingPrice => ({
  * Each SKU's variant and its prices: the base prices, and the prices the given list already holds.
  * A variant's `price_set.prices` holds only base prices, so list prices come from the Pricing Module.
  */
-async function loadVariantPrices(skus: string[], priceListId: string, container: MedusaContainer) {
+async function loadVariantPrices(skus: string[], priceListId: string | null, container: MedusaContainer) {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const { data } = await query.graph({
     entity: "product_variant",
@@ -79,7 +97,7 @@ async function loadVariantPrices(skus: string[], priceListId: string, container:
     bySku.set(variant.sku, entry)
     if (variant.price_set?.id) skuByPriceSet.set(variant.price_set.id, variant.sku)
   }
-  if (skuByPriceSet.size) {
+  if (priceListId && skuByPriceSet.size) {
     const listPrices = await container.resolve(Modules.PRICING).listPrices(
       { price_list_id: [priceListId], price_set_id: [...skuByPriceSet.keys()] },
       { select: [...PRICE_FIELDS, "price_set_id"], take: null }
@@ -102,33 +120,55 @@ export type CurrentPrice = { list?: number; base?: number }
  * For each row, the price currently in the list and the variant's base price in that currency.
  * Rows with an unknown or ambiguous SKU are left out: the root reports those itself.
  */
-export async function currentPrices(rows: PriceRow[], priceListId: string, container: MedusaContainer) {
+export async function currentPrices(rows: PriceRow[], priceListId: string | null, container: MedusaContainer) {
   const current = new Map<string, CurrentPrice>()
   if (!rows.length) return current
   const variants = await loadVariantPrices([...new Set(rows.map(({ sku }) => sku))], priceListId, container)
   for (const row of rows) {
     const variant = variants.get(row.sku)
     if (variant?.variant_ids.length !== 1) continue
-    const [list] = sameTier(variant.prices, row, priceListId)
+    // A list that does not exist yet holds nothing. Without this, a null list ID would match the base price.
+    const [list] = priceListId ? sameTier(variant.prices, row, priceListId) : []
     const [base] = sameTier(variant.prices, { ...row, min_quantity: null, max_quantity: null }, null)
     current.set(priceKey(row), { list: list?.amount, base: base?.amount })
   }
   return current
 }
 
+/**
+ * Resolves the list a sync writes into: the one with the given ID, or the single list with the given title.
+ * `id` is null when a titled list does not exist yet. Medusa does not keep titles unique, so more than one
+ * match is an issue.
+ */
+export async function findPriceList(
+  { price_list_id, price_list }: Pick<PriceSyncSnapshot, "price_list_id" | "price_list">,
+  container: MedusaContainer
+): Promise<{ id: string | null; issues: string[] }> {
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  if (price_list_id) {
+    const { data } = await query.graph({ entity: "price_list", fields: ["id"], filters: { id: price_list_id } })
+    return data.length ? { id: price_list_id, issues: [] } : { id: null, issues: [`Price list "${price_list_id}" was not found`] }
+  }
+  if (!price_list) return { id: null, issues: ["Set a price list ID or a price list title"] }
+  const { data } = await query.graph({ entity: "price_list", fields: ["id"], filters: { title: price_list.title } })
+  if (data.length > 1) return { id: null, issues: [`${data.length} price lists are titled "${price_list.title}". Use the price list ID instead`] }
+  return { id: (data[0] as { id: string } | undefined)?.id ?? null, issues: [] }
+}
+
 export async function planPriceSync(
-  { price_list_id, rows }: PriceSyncSnapshot,
+  snapshot: PriceSyncSnapshot,
   container: MedusaContainer
 ): Promise<PriceSyncPlan> {
+  const { rows } = snapshot
   const changes: PriceChange[] = []
   const issues: string[] = []
-  const create: BatchPriceListPricesWorkflowDTO["create"] = []
-  const update: BatchPriceListPricesWorkflowDTO["update"] = []
-  const write = { id: price_list_id, create, update, delete: [] as string[] }
-  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const create: PriceSyncWrite["create"] = []
+  const update: PriceSyncWrite["update"] = []
+  const write: PriceSyncWrite = { id: null, create_list: null, create, update, delete: [] }
 
-  const { data: lists } = await query.graph({ entity: "price_list", fields: ["id"], filters: { id: price_list_id } })
-  if (!lists.length) return { changes, issues: [`Price list "${price_list_id}" was not found`], write }
+  const list = await findPriceList(snapshot, container)
+  if (list.issues.length) return { changes, issues: list.issues, write }
+  write.id = list.id
   if (!rows.length) return { changes, issues, write }
 
   const currencies = [...new Set(rows.map(({ currency_code }) => currency_code))]
@@ -136,7 +176,7 @@ export async function planPriceSync(
     .map(({ code }) => code.toLowerCase()))
   for (const code of currencies.filter((code) => !known.has(code))) issues.push(`Unknown currency "${code}"`)
 
-  const variants = await loadVariantPrices([...new Set(rows.map(({ sku }) => sku))], price_list_id, container)
+  const variants = await loadVariantPrices([...new Set(rows.map(({ sku }) => sku))], list.id, container)
   const targets = rows.flatMap((row) => {
     const variant = variants.get(row.sku)
     if (!known.has(row.currency_code)) return []
@@ -144,7 +184,7 @@ export async function planPriceSync(
       issues.push(`SKU "${row.sku}": ${variant ? "matches multiple variants" : "variant not found"}`)
       return []
     }
-    const matches = sameTier(variant.prices, row, price_list_id)
+    const matches = list.id ? sameTier(variant.prices, row, list.id) : []
     if (matches.length > 1) {
       issues.push(`SKU "${row.sku}": the price list has ${matches.length} prices for ${row.currency_code.toUpperCase()} in this quantity range`)
       return []
@@ -164,6 +204,11 @@ export async function planPriceSync(
       change_percent: previous ? Math.round(((row.amount - previous) / previous) * 10_000) / 100 : null,
       action,
     })
+  }
+  if (!list.id && snapshot.price_list) {
+    // The list does not exist yet: it is created with all of its prices in one go.
+    write.create_list = { ...snapshot.price_list, prices: [...create] }
+    write.create = []
   }
   return { changes, issues, write }
 }

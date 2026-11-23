@@ -1,5 +1,5 @@
 import { MedusaError } from "@medusajs/framework/utils"
-import { currentPrices, planPriceSync, priceKey, type PriceChange, type PriceRow, type PriceSyncSnapshot } from "../../price-sync/plan"
+import { currentPrices, findPriceList, planPriceSync, priceKey, type PriceChange, type PriceRow, type PriceSyncSnapshot } from "../../price-sync/plan"
 import { applySync, isPreviewToken, PRICE_MAPPING_KIND, PRICE_SOURCE_KIND, PRICE_VALIDATOR_KIND, syncHash, type SyncBatch } from "../../sync"
 import { PRICE_SYNC_WORKFLOW_ID } from "../../types"
 import "../../workflows/price-sync"
@@ -15,6 +15,9 @@ const invalid = (message: string): never => {
 type PriceSyncParameters = {
   operation?: "preview" | "apply"
   price_list_id?: string
+  price_list_title?: string
+  price_list_status?: "draft" | "active"
+  price_list_description?: string
   import_id?: string
   preview_token?: string
 }
@@ -118,22 +121,25 @@ export function normalizePriceRows(rows: unknown, format: "csv" | "erp", mapping
 export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
   type: "price_sync",
   label: "Price Sync",
-  description: "Preview or apply a feed of prices to a price list, from CSV or an ERP JSON feed.",
+  description: "Preview or apply a feed of prices to a price list, from CSV or an ERP JSON feed. Names the list by ID, or by title to create it on first apply.",
   outputs: ["preview", "applied", "rejected"],
   attachmentPorts,
   parameters: {
     type: "object",
-    required: ["price_list_id"],
     properties: {
       operation: { enum: ["preview", "apply"], default: "preview", "x-show-default": true },
-      price_list_id: { type: "string", title: "Price list ID", description: "The existing price list to write prices into. Deleting or deactivating the list restores the previous prices." },
+      price_list_id: { type: "string", title: "Price list ID", description: "An existing price list to write prices into. Deleting or deactivating the list restores the previous prices. Set this or a title." },
+      price_list_title: { type: "string", title: "Price list title", description: "Instead of an ID: the single price list with this title is used, and if there is none it is created on the first apply." },
+      price_list_status: { enum: ["draft", "active"], default: "draft", "x-show-default": true, title: "New price list status", description: "For a list created from a title. Draft lists do not apply to the storefront until activated." },
+      price_list_description: { type: "string", title: "New price list description", description: "For a list created from a title." },
       import_id: { "x-operations": ["apply"], "x-show-for-operations": ["apply"], title: "Import ID", type: "string", description: "Stable identifier for this feed snapshot. Reuse the ID when retrying." },
       preview_token: { "x-operations": ["apply"], title: "Preview token", type: "string", description: "Optional token from a preview. Rejects the apply if the preview has changed." },
     },
   },
-  check: ({ operation, import_id, price_list_id }) => {
+  check: ({ operation, import_id, price_list_id, price_list_title }) => {
     const errors: string[] = []
-    if (!price_list_id) errors.push("parameters.price_list_id: a price list ID is required")
+    if (!price_list_id && !price_list_title) errors.push("parameters: set a price list ID or a price list title")
+    if (price_list_id && price_list_title) errors.push("parameters: set a price list ID or a price list title, not both")
     if (operation === "apply" && !import_id) errors.push("parameters.import_id: an import ID is required for apply")
     return errors
   },
@@ -141,7 +147,11 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     const { parameters, container, automation, signal, runAttachments } = args
     const { operation = "preview", preview_token } = parameters
     if (operation !== "preview" && operation !== "apply") return invalid("choose Preview or Apply")
-    const priceListId = identifier(parameters.price_list_id) || invalid("a price list ID is required")
+    const listId = identifier(parameters.price_list_id)
+    const listTitle = identifier(parameters.price_list_title)
+    if (Boolean(listId) === Boolean(listTitle)) return invalid("set a price list ID or a price list title, not both or neither")
+    const listStatus = parameters.price_list_status ?? "draft"
+    if (listStatus !== "draft" && listStatus !== "active") return invalid("new price list status must be draft or active")
     const importId = identifier(parameters.import_id)
     if (operation === "apply" && !importId) return invalid("apply needs a stable import ID")
     if (operation === "apply" && preview_token !== undefined && !isPreviewToken(preview_token)) {
@@ -159,7 +169,15 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     const mapped = mappingResult.output as MappedPrices & { issues: string[] }
     if (mapped.issues.length) return rejected(mapped.issues)
 
-    const batch: SyncBatch<PriceRow> = { rows: mapped.rows, row_numbers: mapped.row_numbers, context: { price_list_id: priceListId } }
+    // The snapshot stays {price_list_id, rows} when an ID is used, so retained imports still replay.
+    const snapshot: PriceSyncSnapshot = {
+      price_list_id: listId || null,
+      ...(listTitle ? { price_list: { title: listTitle, description: identifier(parameters.price_list_description) || "Created by Price Sync", status: listStatus } } : {}),
+      rows: mapped.rows,
+    }
+    const list = await findPriceList(snapshot, container)
+    if (list.issues.length) return rejected(list.issues)
+    const batch: SyncBatch<PriceRow> = { rows: mapped.rows, row_numbers: mapped.row_numbers, context: { price_list_id: list.id } }
     const validations = await runAttachments("validators", batch)
     const policyIssues = validations.flatMap(({ node_name, output }) =>
       (output as { issues: string[] }).issues.map((issue) => `${node_name}: ${issue}`)
@@ -167,14 +185,16 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     if (policyIssues.length) return rejected(policyIssues)
     signal?.throwIfAborted()
 
-    const snapshot: PriceSyncSnapshot = { price_list_id: priceListId, rows: mapped.rows }
     if (operation === "preview") {
       const plan = await planPriceSync(snapshot, container)
       if (plan.issues.length) return rejected(plan.issues)
       return {
         branch: "preview",
-        output: { status: "preview", price_list_id: priceListId, changes: plan.changes, preview_token: syncHash(plan.changes) },
-        logs: [`Previewed ${plan.changes.length} price(s)`],
+        output: {
+          status: "preview", price_list_id: plan.write.id,
+          price_list: plan.write.id ? "existing" : "create", changes: plan.changes, preview_token: syncHash(plan.changes),
+        },
+        logs: [`Previewed ${plan.changes.length} price(s)${plan.write.id ? "" : ` for a new price list "${listTitle}"`}`],
       }
     }
 
@@ -184,9 +204,10 @@ export const priceSyncNode: NodeDefinition<PriceSyncParameters> = {
     })
     if ("issues" in outcome) return rejected(outcome.issues)
     const { changes, changed, replayed } = outcome
+    const applied = await findPriceList(snapshot, container)
     return {
       branch: "applied",
-      output: { status: "applied", price_list_id: priceListId, import_id: importId, changes, changed, replayed },
+      output: { status: "applied", price_list_id: applied.id, import_id: importId, changes, changed, replayed },
       logs: [replayed ? `Replayed import "${importId}"` : `Import "${importId}": ${changed} price(s) changed`],
     }
   },
@@ -250,7 +271,9 @@ export const priceDeltaLimit: NodeDefinition<{ max_change_percent: number; ignor
     const percent = money(parameters.max_change_percent, "maximum change") ?? invalid("maximum change must be a non-negative percentage")
     const tolerance = money(parameters.ignore_change_up_to, "ignored change") ?? 0
     const { rows, row_numbers, context } = priceBatch(input, "price delta limit")
-    const priceListId = identifier(context?.price_list_id) || invalid("price delta limit must be attached to Price Sync")
+    if (!context || !("price_list_id" in context)) return invalid("price delta limit must be attached to Price Sync")
+    // A price list that does not exist yet has no prices, so rows are compared with base prices.
+    const priceListId = identifier(context.price_list_id) || null
     const current = await currentPrices(rows, priceListId, container)
     const issues = rows.flatMap((row, index) => {
       const { list, base } = current.get(priceKey(row)) ?? {}
