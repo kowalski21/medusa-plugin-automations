@@ -37,6 +37,25 @@ describe("product mapping", () => {
       expect.stringContaining('Row 3 (SKU "S-3"): title differs from row 1'),
     ]))
   })
+  it("treats a blank option value as no such option when asked, as in an export of mixed products", () => {
+    const rows = [
+      { handle: "shirt", title: "Shirt", sku: "S-1", size: "S", colour: "Red" }, { handle: "shirt", title: "Shirt", sku: "S-2", size: "M", colour: "Red" },
+      { handle: "mug", title: "Mug", sku: "M-1", size: "", colour: "" },
+      { handle: "cap", title: "Cap", sku: "C-1", size: "L", colour: "" },
+    ]
+    const mapping = { options: { Size: "size", Color: "colour" } }
+    expect(normalizeProductRows(rows, "csv", mapping).issues[0]).toContain('Row 3: missing value for option "Size", "Color"')
+    const skipped = normalizeProductRows(rows, "csv", { ...mapping, blank_option_values: "skip" })
+    expect(skipped.issues).toEqual([])
+    expect(skipped.rows.map(({ sku, options }) => [sku, options])).toEqual([
+      ["S-1", { Size: "S", Color: "Red" }], ["S-2", { Size: "M", Color: "Red" }], ["M-1", { Default: "Default" }], ["C-1", { Size: "L" }],
+    ])
+  })
+  it("still checks that the rows of one product agree when blanks are skipped", () => {
+    const rows = [{ handle: "shirt", title: "Shirt", sku: "S-1", size: "S", colour: "Red" }, { handle: "shirt", title: "Shirt", sku: "S-2", size: "M", colour: "" }]
+    expect(normalizeProductRows(rows, "csv", { options: { Size: "size", Color: "colour" }, blank_option_values: "skip" }).issues)
+      .toEqual([expect.stringContaining("options differ from row 1")])
+  })
   it("reads an ERP feed with nested paths", () => {
     const rows = [{ product: { handle: "mug", name: "Mug" }, code: "M-1" }]
     expect(normalizeProductRows(rows, "erp", { handle_field: "product.handle", title_field: "product.name", sku_field: "code" }).rows[0].sku).toBe("M-1")

@@ -236,7 +236,9 @@ existing ones. It uses the same Source, Mapping and Validators menus as the othe
   handle become the variants of one product. Map the handle, title, SKU and, optionally, a
   description and a variant title. **Options** maps each option name to a feed column, such as
   `Size` to `size`. Leave it empty for products without options: they get a `Default` option and the
-  SKU as the variant title. Handles must be lowercase letters and numbers separated by hyphens.
+  SKU as the variant title. **Blank option value** says what an empty option cell means: reject the
+  row (the default), or that the product has no such option, which a feed with shared option
+  columns for different products needs. Handles must be lowercase letters and numbers separated by hyphens.
   All rows of a product must agree on its title, description and option names, and no two variants
   may share option values or a SKU.
 - **Validators** accepts several nodes: **Row Count Sanity** (shared) and **SKU Pattern**, which
@@ -263,6 +265,39 @@ field changes and what happens to each variant row) or `unchanged` (a skipped pr
 that would change nothing). **Apply** creates the products through Medusa's create products
 workflow and follows `applied`. Import ID, preview token and replay behave as in Inventory Sync.
 Each run accepts up to 100 variant rows.
+
+### Catalog Export cluster
+
+Add **Catalog Export** from the palette to write the catalog to a file and send it somewhere. It
+is a cluster like the sync nodes, but it reads Medusa instead of writing to it, so it has no preview
+or apply. Select its root and use the **Format** and **Destinations** menus.
+
+- The root reads products a page at a time and writes **one row per variant**: `handle`, `title`,
+  `description`, `status`, `sku`, `variant_title`, then one column per option name (a product without
+  variants gets one row with blank variant fields). **Product status** limits the export to one
+  status. **Price currencies** (such as `usd, eur`) adds a `price_<code>` column with each variant's
+  base price in that currency: only the unconditional price counts, not price list, quantity-tier or
+  rule prices. **File name** takes no extension; the format adds it. It defaults to
+  `catalog-export` and the time.
+- **Format** takes exactly one node. **CSV Format** has a delimiter, a header row and **Protect
+  against spreadsheet formulas** (on by default), which starts a text cell that begins with `=`,
+  `+`, `-` or `@` with an apostrophe so a spreadsheet does not run it; turn it off for a machine
+  reader that needs the exact text. **JSON Format** writes an array of objects.
+- **Destinations** takes one or more nodes, and each gets the same file: **File Module Destination**
+  (Medusa's File Module provider, private by default), **S3 Destination** (an S3 credential, bucket
+  and an optional key, or a folder ending in `/`) and **HTTP Destination** (a PUT or POST with the
+  file as the body and the format's content type). They reuse the Upload file, S3 and HTTP request
+  nodes, so those nodes' limits and protections apply.
+
+The root has two outputs: `exported` (with `filename`, `products`, `rows`, `bytes` and each
+destination's result) and `rejected`. It is **rejected, never cut short**, if the catalog has more
+variants than **Maximum rows** (10,000 by default, up to 50,000) or the file is over 10 MB, and
+nothing is sent. A destination that fails fails the run, so use the node's retry settings.
+
+The rows use the same column names Product Mapping reads by default, so an export can be imported
+again: map each option column under **Options** and set **Blank option value** to *The product has
+no such option*, because an export of mixed products leaves an option column blank for products
+that do not have it.
 
 ### PostgreSQL query node
 

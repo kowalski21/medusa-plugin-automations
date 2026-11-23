@@ -33,6 +33,8 @@ type ProductMappingParameters = {
   variant_title_field?: string
   /** Option name to the feed column holding its value. Leave empty for products without options. */
   options?: Record<string, string>
+  /** What a blank option value means: `reject` (default) is a mistake, `skip` says the product has no such option. */
+  blank_option_values?: "reject" | "skip"
 }
 
 type Feed = { rows: unknown; format: "csv" | "erp" }
@@ -50,6 +52,8 @@ export function normalizeProductRows(rows: unknown, format: "csv" | "erp", mappi
   if (!isObject(options) || Object.values(options).some((column) => !identifier(column))) {
     invalid("options must map each option name to a feed column")
   }
+  const blanks = mapping.blank_option_values ?? "reject"
+  if (blanks !== "reject" && blanks !== "skip") invalid("blank option values must be reject or skip")
   const names = {
     handle: mapping.handle_field ?? "handle", title: mapping.title_field ?? "title", sku: mapping.sku_field ?? "sku",
     description: mapping.description_field, variantTitle: mapping.variant_title_field,
@@ -73,7 +77,9 @@ export function normalizeProductRows(rows: unknown, format: "csv" | "erp", mappi
     const sku = identifier(read(record, names.sku))
     const rawDescription = names.description ? read(record, names.description) : undefined
     const description = typeof rawDescription === "string" && rawDescription.trim() ? rawDescription.trim() : null
-    const optionValues = Object.fromEntries(Object.entries(options).map(([name, column]) => [name, identifier(read(record, column))]))
+    const read_ = Object.entries(options).map(([name, column]) => [name, identifier(read(record, column))] as const)
+    // With "skip", a blank value means this product has no such option, as in an export of mixed products.
+    const optionValues = Object.fromEntries(blanks === "skip" ? read_.filter(([, value]) => value) : read_)
     const missing = Object.entries(optionValues).filter(([, value]) => !value).map(([name]) => name)
     if (!HANDLE.test(handle)) issues.push(`${at}: handle must be lowercase letters and numbers separated by hyphens, such as "blue-shirt"`)
     else if (!title) issues.push(`${at}: missing title`)
@@ -189,6 +195,7 @@ export const productMapping: NodeDefinition<ProductMappingParameters> = {
       description_field: { type: "string", title: "Description field" },
       variant_title_field: { type: "string", title: "Variant title field", description: "Optional. Defaults to the option values, or the SKU for a product without options." },
       options: { type: "object", title: "Options", description: "Option name to feed column, such as Size to size. Leave empty for products without options.", additionalProperties: { type: "string" } },
+      blank_option_values: { enum: ["reject", "skip"], default: "reject", "x-show-default": true, title: "Blank option value", "x-enum-labels": { reject: "Reject the row", skip: "The product has no such option" }, description: "Use the second for a feed that lists products with different options in shared columns, such as a Catalog Export." },
     },
   },
   execute: ({ input, parameters }) => {

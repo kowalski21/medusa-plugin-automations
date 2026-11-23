@@ -134,3 +134,19 @@ export const csvNode: NodeDefinition<CsvParameters> = {
     return fail("operation must be parse or stringify")
   },
 }
+
+/**
+ * Writes rows as CSV text with the same quoting as the CSV node. With `neutralizeFormulas`, a text cell that
+ * starts with `=`, `+`, `-` or `@` (or a tab or carriage return) gets a leading apostrophe, so a spreadsheet
+ * shows it as text instead of running it as a formula. Numbers are left alone, so a negative number stays one.
+ */
+export function formatCsv(
+  columns: string[],
+  rows: Record<string, string | number | null | undefined>[],
+  { delimiter = ",", header = true, neutralizeFormulas = true }: { delimiter?: string; header?: boolean; neutralizeFormulas?: boolean } = {}
+): string {
+  const write = (value: string | number | null | undefined) =>
+    cell(neutralizeFormulas && typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value, delimiter)
+  const lines = rows.map((row) => columns.map((column) => write(row[column])).join(delimiter))
+  return [...(header ? [columns.map((column) => cell(column, delimiter)).join(delimiter)] : []), ...lines].join("\r\n") + "\r\n"
+}

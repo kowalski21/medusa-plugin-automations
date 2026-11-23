@@ -114,6 +114,10 @@ const iconFor = (type: string): ReactNode => {
   if (type === "product_import") return <SquaresPlus />
   if (type === "product_mapping") return <MapPin />
   if (type === "product_sku_pattern") return <CheckCircle />
+  if (type === "catalog_export") return <ArrowUturnLeft />
+  if (type === "catalog_csv_format" || type === "catalog_json_format") return <ListBullet />
+  if (type === "catalog_file_destination" || type === "catalog_s3_destination") return <CircleStack />
+  if (type === "catalog_http_destination") return <GlobeEurope />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -164,6 +168,18 @@ export function describeNode(node: AutomationNode): string | null {
       return p.operation === "apply" ? "Apply products" : p.operation === "preview" || !p.operation ? "Preview products" : "Preview or apply"
     case "product_mapping":
       return p.options && typeof p.options === "object" && Object.keys(p.options).length ? `options: ${Object.keys(p.options).join(", ")}` : "no options"
+    case "catalog_export":
+      return [p.status && p.status !== "any" ? `${p.status} products` : "all products", p.price_currencies ? `prices ${p.price_currencies}` : ""].filter(Boolean).join(" · ")
+    case "catalog_csv_format":
+      return p.delimiter && p.delimiter !== "," ? `delimiter ${p.delimiter}` : "comma separated"
+    case "catalog_json_format":
+      return p.pretty ? "indented JSON" : "JSON"
+    case "catalog_file_destination":
+      return p.access === "public" ? "public file" : "private file"
+    case "catalog_s3_destination":
+      return p.bucket ? trim(`${p.bucket}${p.key ? `/${p.key}` : ""}`, 40) : null
+    case "catalog_http_destination":
+      return p.url ? trim(`${p.method ?? "PUT"} ${p.url}`, 44) : null
     case "product_sku_pattern":
       return typeof p.pattern === "string" ? trim(p.pattern, 40) : null
     case "price_bounds":

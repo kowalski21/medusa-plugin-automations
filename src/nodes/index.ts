@@ -16,6 +16,7 @@ import { httpRequestNode } from "./builtin/http-request"
 import { inventoryCsvSource, inventoryDeltaLimit, inventoryErpSource, inventoryQuantityLimit, inventoryRowCountSanity, inventorySyncNode, inventoryWarehouseMapping } from "./builtin/inventory-sync"
 import { priceBounds, priceDeltaLimit, priceMapping, priceSyncNode } from "./builtin/price-sync"
 import { productImportNode, productMapping, productSkuPattern } from "./builtin/product-import"
+import { catalogCsvFormat, catalogExportNode, catalogFileDestination, catalogHttpDestination, catalogJsonFormat, catalogS3Destination } from "./builtin/catalog-export"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
 import { logNode } from "./builtin/log"
@@ -60,6 +61,12 @@ registerNode(priceBounds)
 registerNode(productImportNode)
 registerNode(productMapping)
 registerNode(productSkuPattern)
+registerNode(catalogExportNode)
+registerNode(catalogCsvFormat)
+registerNode(catalogJsonFormat)
+registerNode(catalogFileDestination)
+registerNode(catalogS3Destination)
+registerNode(catalogHttpDestination)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)
