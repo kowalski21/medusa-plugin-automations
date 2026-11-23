@@ -254,6 +254,20 @@ export const useRunAutomation = (id: string) => {
   })
 }
 
+/** Starts the saved automation with a file the person chose. `fields` are sent as the form's other text fields. */
+export const useUploadRun = (id: string) => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ file, fields }: { file: File; fields?: Record<string, unknown> }) => {
+      const body = new FormData()
+      body.append("file", file)
+      for (const [key, value] of Object.entries(fields ?? {})) body.append(key, typeof value === "string" ? value : JSON.stringify(value))
+      return sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/upload`, { method: "POST", body })
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["automation-runs", id] }),
+  })
+}
+
 export type NodeTryResult = {
   node_run: NodeRun
   input_source: "given" | "pinned" | "last_run" | "none"

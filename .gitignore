@@ -7,3 +7,6 @@ yalc.lock
 .DS_Store
 *.log
 coverage
+
+# files the File Module writes during integration tests
+/static

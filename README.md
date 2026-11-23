@@ -432,6 +432,28 @@ the same plus a `reason`, and follows when the agent used all its **model calls*
   for another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
   Messages API) and return `{ content, stop_reason, usage }`.
 
+### Uploaded File and Uploaded CSV nodes
+
+An admin user can start an automation with a file. In the editor's **Test run**, a **File to upload** picker appears
+when the automation has an **Uploaded File** or **Uploaded CSV** node. The same thing is available as
+`POST /admin/automations/<id>/upload`, a multipart form with the file in a field named `file` (up to 10 MB) and any other
+text fields, for a signed-in admin user only. The file is stored in the File Module (private), and the run starts with
+`$trigger.data = { file: { id, filename, mime_type, size_bytes }, fields }`. An automation with no receiving node refuses
+an upload, and a file whose run could not start is removed again.
+
+- **Uploaded File** takes any file: allowed extensions, a size limit, and the text when it is UTF-8 text.
+- **Uploaded CSV or Excel** reads a CSV (comma, semicolon or tab) or an `.xlsx` workbook into `rows`, `columns` and `count`,
+  and refuses a file that lacks a required column or has no rows. For Excel, choose a `sheet` by name or position (the first
+  visible sheet by default); `sheets` lists them. A date comes as Excel's serial number, a formula as the value Excel last
+  saved, and an entirely empty column is left out. An old `.xls` file is refused: save it as `.xlsx` or CSV. A workbook that
+  expands past 50 MB is refused. Its `text` goes to a **CSV Source** of Inventory Sync, Price Sync or Product Import:
+  `text: ={{ $('Uploaded CSV').json.text }}`. The "Upload a stock CSV" template wires that up.
+- **Keep the file** (on by default) leaves the upload in the File Module. Turn it off and the node deletes the file once it
+  has read it. A file the node refuses stays, so a bad upload can be looked at.
+- Only a run an admin user starts by hand carries a file. A webhook, schedule or event cannot name a stored file, and these
+  nodes refuse such a run.
+- There is no new trigger type: an upload is a manual run with a file. A public, token-based upload URL is not offered.
+
 ### PostgreSQL query node
 
 The **PostgreSQL query** node uses Medusa's existing Knex connection from the application container. Write SQL

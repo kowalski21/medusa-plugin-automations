@@ -140,6 +140,9 @@ export const csvNode: NodeDefinition<CsvParameters> = {
  * starts with `=`, `+`, `-` or `@` (or a tab or carriage return) gets a leading apostrophe, so a spreadsheet
  * shows it as text instead of running it as a formula. Numbers are left alone, so a negative number stays one.
  */
+/** Rows of text as CSV text, quoting where a field needs it. */
+export const gridToCsv = (grid: string[][], delimiter = ","): string => grid.map((row) => row.map((value) => cell(value, delimiter)).join(delimiter)).join("\r\n") + "\r\n"
+
 export function formatCsv(
   columns: string[],
   rows: Record<string, string | number | null | undefined>[],

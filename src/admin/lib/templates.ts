@@ -300,6 +300,42 @@ const STARTER_TEMPLATES: Template[] = [
       notes: [note(1, step, 150, "Replace “Follow up” with what should happen after the wait: an HTTP call, an event, a workflow.", "blue")],
     },
   },
+  {
+    id: "upload-stock-csv",
+    title: "Upload a stock CSV",
+    summary: "Choose a CSV file in the editor's Test run, and its quantities are set in Medusa. A file with a missing column or a big swing is refused.",
+    file: {
+      format: FILE_FORMAT,
+      version: 1,
+      name: "Upload a stock CSV",
+      description: "Uploaded CSV into Inventory Sync. The file is kept in the File Module unless you turn that off on the Uploaded CSV node.",
+      trigger_type: "manual",
+      execution_mode: "simple",
+      graph: {
+        nodes: [
+          trigger,
+          { id: "csv", name: "Uploaded CSV", type: "uploaded_csv", parameters: { required_columns: ["sku", "quantity"], keep_file: true } },
+          { id: "sync", name: "Inventory Sync", type: "inventory_sync", parameters: { operation: "apply", import_id: "={{ $execution.id }}" } },
+          { id: "source", name: "CSV Source", type: "inventory_csv_source", parameters: { text: "={{ $('Uploaded CSV').json.text }}" } },
+          { id: "mapping", name: "Warehouse columns", type: "inventory_warehouse_mapping", parameters: { stock_location_id: "sloc_replace_me" } },
+          { id: "delta", name: "Stock swing limit", type: "inventory_delta_limit", parameters: { max_change_percent: 50, ignore_change_up_to: 5 } },
+          { id: "done", name: "Stock updated", type: "log", parameters: { label: "Stock applied" } },
+        ],
+        connections: [
+          { source: "trigger", target: "csv" },
+          { source: "csv", target: "sync" },
+          { source: "sync", target: "done", output: "applied" },
+        ],
+        attachments: [
+          { source: "source", target: "sync", port: "source" },
+          { source: "mapping", target: "sync", port: "mapping" },
+          { source: "delta", target: "sync", port: "validators" },
+        ],
+      },
+      layout: { trigger: at(0), csv: at(1), sync: at(2), done: at(3), source: at(1, 2), mapping: at(2, 2), delta: at(3, 2) },
+      notes: [note(1, 0, 450, "Set the id of the stock location (starts with sloc_). Run it from Test run and choose a CSV with sku and quantity columns. A refused file stops the run with the reason.", "blue")],
+    },
+  },
 ]
 
 /** The starters, then the ten showcase automations. */

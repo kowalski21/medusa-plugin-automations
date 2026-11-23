@@ -2,6 +2,9 @@ import {
   defineMiddlewares,
   validateAndTransformBody,
 } from "@medusajs/framework/http"
+import { MedusaError } from "@medusajs/framework/utils"
+import multer from "multer"
+import { MAX_UPLOAD_BYTES } from "../uploads"
 import { AdminUpdateWorkflowOverride } from "./admin/automation-workflows/validators"
 import {
   AdminBulkRuns,
@@ -14,8 +17,22 @@ import {
   AdminUpdateAutomation,
 } from "./admin/automations/validators"
 
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20, fieldSize: 100_000 } })
+
+const single = upload.single("file")
+/** Reads the one uploaded file, and turns a refusal (too big, too many parts) into a plain 400. */
+const receiveFile = (req: any, res: any, next: (error?: unknown) => void) =>
+  single(req, res, (error?: any) =>
+    next(error ? new MedusaError(MedusaError.Types.INVALID_DATA, error.code === "LIMIT_FILE_SIZE" ? `The file is larger than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB` : `The upload was refused: ${error.message}`) : undefined)
+  )
+
 export default defineMiddlewares({
   routes: [
+    {
+      method: ["POST"],
+      matcher: "/admin/automations/:id/upload",
+      middlewares: [receiveFile],
+    },
     {
       method: ["POST"],
       matcher: "/admin/automations",

@@ -1,6 +1,6 @@
 import { Button, Heading, Label, Text, Textarea } from "@medusajs/ui"
-import { useState } from "react"
-import { useRunAutomation, type Automation, type AutomationRun } from "../../lib/api"
+import { useRef, useState } from "react"
+import { useRunAutomation, useUploadRun, type Automation, type AutomationRun } from "../../lib/api"
 import { ErrorAlert } from "./error-alert"
 
 type Props = {
@@ -19,6 +19,10 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
   const [text, setText] = useState(() => pretty(sample ?? lastRun?.trigger?.data))
   const [parseError, setParseError] = useState<string | null>(null)
   const run = useRunAutomation(automation.id)
+  const upload = useUploadRun(automation.id)
+  const [file, setFile] = useState<File | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const receivesFile = (automation.graph?.nodes ?? []).some((node) => node.type === "uploaded_file" || node.type === "uploaded_csv")
 
   const start = () => {
     let data: unknown
@@ -29,6 +33,12 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
       return
     }
     setParseError(null)
+    if (file) {
+      // Only the form's text fields travel with a file; the file itself is $trigger.data.file.
+      const fields = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
+      upload.mutate({ file, fields }, { onSuccess: ({ run: started }) => onStarted(started) })
+      return
+    }
     run.mutate(data, { onSuccess: ({ run: started }) => onStarted(started) })
   }
 
@@ -60,7 +70,33 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
         </Text>
       </div>
 
+      {receivesFile && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <Label size="small" weight="plus">
+            File to upload
+          </Label>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input ref={picker} type="file" style={{ display: "none" }} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <Button size="small" variant="secondary" onClick={() => picker.current?.click()}>
+              {file ? "Choose another file" : "Choose a file"}
+            </Button>
+            {file && (
+              <Text size="small">
+                {file.name} ({Math.ceil(file.size / 1024)} KB){" "}
+                <button type="button" className="text-ui-fg-interactive" onClick={() => { setFile(null); if (picker.current) picker.current.value = "" }}>
+                  remove
+                </button>
+              </Text>
+            )}
+          </div>
+          <Text size="xsmall" className="text-ui-fg-muted">
+            Up to 10 MB. The file is kept in the File Module and comes in as <code>$trigger.data.file</code>; the JSON above is sent as the form's other fields (<code>$trigger.data.fields</code>).
+          </Text>
+        </div>
+      )}
+
       {parseError && <ErrorAlert>{parseError}</ErrorAlert>}
+      {upload.isError && <ErrorAlert>{(upload.error as Error).message}</ErrorAlert>}
       {run.isError && (
         <ErrorAlert>
           {(run.error as Error).message}
@@ -68,7 +104,7 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
       )}
 
       <div>
-        <Button size="small" onClick={start} isLoading={run.isPending}>
+        <Button size="small" onClick={start} isLoading={run.isPending || upload.isPending}>
           Run
         </Button>
       </div>
