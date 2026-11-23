@@ -17,6 +17,7 @@ import { inventoryCsvSource, inventoryDeltaLimit, inventoryErpSource, inventoryQ
 import { priceBounds, priceDeltaLimit, priceMapping, priceSyncNode } from "./builtin/price-sync"
 import { productImportNode, productMapping, productSkuPattern } from "./builtin/product-import"
 import { catalogCsvFormat, catalogExportNode, catalogFileDestination, catalogHttpDestination, catalogJsonFormat, catalogS3Destination } from "./builtin/catalog-export"
+import { sftpSource } from "./builtin/sftp-source"
 import { catalogSftpDestination } from "./builtin/sftp-destination"
 import { orderExportNode } from "./builtin/order-export"
 import { ifNode } from "./builtin/if"
@@ -71,6 +72,7 @@ registerNode(catalogFileDestination)
 registerNode(catalogS3Destination)
 registerNode(catalogHttpDestination)
 registerNode(catalogSftpDestination)
+registerNode(sftpSource)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)

@@ -159,7 +159,8 @@ root, and each sub-node has its own settings and result in the run log.
 
 - **Source** takes one **CSV Source** or **ERP JSON Source**. CSV text needs a header row and can be
   pasted or passed from the previous node. The ERP node reads JSON over GET, supports a saved HTTP
-  credential, and can read an array at a path such as `items`.
+  credential, and can read an array at a path such as `items`. **SFTP Source** (below) reads the same
+  feeds from a file on an SFTP server.
 - **Mapping** takes one **Warehouse Mapping**. It defaults to `sku`, `warehouse` and `quantity`.
   Set a single Medusa stock location ID or map external warehouse codes to stock location IDs.
 - **Validators** accepts multiple nodes. **Stock Quantity Limit** checks the complete mapped batch
@@ -185,6 +186,24 @@ seven days. Within an automation, replaying the same import ID and snapshot in t
 new snapshot or after correcting a recorded failure. Apply commits the import independently, so
 a later automation step failing leaves the import applied. Deployments that apply overlapping
 imports on multiple workers need a shared Medusa Locking Module provider to serialize them.
+
+### SFTP Source
+
+**SFTP Source** is a Source for Inventory Sync, Price Sync and Product Import: it reads the feed file
+a supplier or ERP drops on an SFTP server. It uses an **SFTP server** credential (see Credentials), whose
+saved host key fingerprint the server must present before any login is sent.
+
+- **File path** names the file, such as `/outgoing/stock.csv`. A `*` in the **file name** (not the
+  directory), such as `outgoing/stock-*.csv`, picks the **most recently modified** matching file, for
+  dated drops. A missing file or no match fails the run.
+- **Format** is CSV (with a header row and an optional **delimiter**) or JSON (with an optional
+  **JSON rows path** such as `items`). CSV rows are read as text columns and JSON rows by path, exactly
+  as the CSV and ERP sources do, so the existing mapping nodes work unchanged.
+- The file is **only read**: it is never moved, renamed or deleted, so a preview and the apply that
+  follows read the same file. The preview token still rejects an apply if the file changed in between.
+  Moving a processed file to an archive folder is not built.
+- The limits are the CSV Source's: 1 MB and up to 100 rows. A larger file is rejected, not truncated.
+  The output carries `file.path` and `file.size_bytes`, so a run shows which file was read.
 
 ### Price Sync cluster
 
@@ -213,7 +232,7 @@ updates that base price or adds one. Base prices the feed does not mention are k
 prices with price rules (a row never replaces one; it adds a plain price beside it). A variant
 without a price set is rejected. The preview shows `price_list: "base_prices"`.
 
-- **Source** takes one **CSV Source** or **ERP JSON Source**, the same nodes Inventory Sync uses.
+- **Source** takes one **CSV Source**, **ERP JSON Source** or **SFTP Source**, the same nodes Inventory Sync uses.
 - **Mapping** takes one **Price Mapping**. It reads `sku`, `amount` and the currency. Set one
   **Currency code** for every row, or read it from a feed column and optionally map feed codes to
   Medusa currency codes. **Amount unit** is `major` (19.99) or `minor` (1999). Minor amounts are
@@ -240,7 +259,7 @@ run accepts up to 100 rows.
 Add **Product Import** from the palette to create new products from a feed, and optionally update
 existing ones. It uses the same Source, Mapping and Validators menus as the other sync clusters.
 
-- **Source** takes one **CSV Source** or **ERP JSON Source**.
+- **Source** takes one **CSV Source**, **ERP JSON Source** or **SFTP Source**.
 - **Mapping** takes one **Product Mapping**. One feed row is one variant, and rows that share a
   handle become the variants of one product. Map the handle, title, SKU and, optionally, a
   description and a variant title. **Options** maps each option name to a feed column, such as
@@ -856,7 +875,7 @@ entered again. Run `medusa db:migrate` once to create the table.
 | Header | `name`, `value` | one header |
 | Query parameter | `name`, `value` | one URL parameter |
 | S3 account | endpoint, region, access keys, addressing options | S3 upload and connection checks |
-| SFTP server | host, port, user name, password or private key (and its passphrase), host key fingerprint | SFTP Destination |
+| SFTP server | host, port, user name, password or private key (and its passphrase), host key fingerprint | SFTP Source and SFTP Destination |
 | Custom | your own fields | only through `$credentials` |
 
 - **HTTP request** has a `credential` setting: pick the account and its login is added to the request.

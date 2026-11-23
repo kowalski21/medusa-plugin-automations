@@ -150,7 +150,7 @@ const csvOnly = { "x-operations": ["csv"] }
 const erpOnly = { "x-operations": ["erp"] }
 const applyOnly = { "x-operations": ["apply"] }
 
-const SOURCE_KIND = "inventory-source"
+export const SOURCE_KIND = "inventory-source"
 const MAPPING_KIND = "inventory-mapping"
 const VALIDATOR_KIND = "inventory-validator"
 

@@ -103,6 +103,7 @@ const iconFor = (type: string): ReactNode => {
   if (type === "inventory_sync") return <Layers3 />
   if (type === "inventory_csv_source") return <ListBullet />
   if (type === "inventory_erp_source") return <GlobeEurope />
+  if (type === "sftp_source") return <CircleStack />
   if (type === "inventory_warehouse_mapping") return <MapPin />
   if (type === "inventory_quantity_limit") return <CheckCircle />
   if (type === "inventory_row_count") return <ListBullet />
@@ -180,6 +181,8 @@ export function describeNode(node: AutomationNode): string | null {
       return p.access === "public" ? "public file" : "private file"
     case "catalog_s3_destination":
       return p.bucket ? trim(`${p.bucket}${p.key ? `/${p.key}` : ""}`, 40) : null
+    case "sftp_source":
+      return p.path ? trim(`${p.format === "json" ? "json" : "csv"} ${p.path}`, 44) : null
     case "catalog_sftp_destination":
       return p.directory ? trim(`sftp ${p.directory}`, 40) : "sftp"
     case "catalog_http_destination":

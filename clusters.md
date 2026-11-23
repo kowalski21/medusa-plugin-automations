@@ -53,7 +53,8 @@ These fit the existing ports with no root changes.
 |---|---|---|
 | Source | Medusa Query Source | Reads current stock or products via `query-data`. |
 | Source | Google Sheets / S3 CSV Source | Pulls the feed from a file. |
-| Source | SFTP / Webhook-payload Source | For ERPs that drop files or push JSON. |
+| Source | ~~SFTP Source~~ | **Built** as `sftp_source`: CSV or JSON, newest file for a `*` name. |
+| Source | Webhook-payload Source | For ERPs that push JSON. |
 | Source | XLSX Source | Spreadsheet exports from warehouse teams. |
 | Mapping | SKU Alias Mapping | Maps supplier SKUs or barcodes to Medusa SKUs. |
 | Mapping | Quantity Transform | Unit conversion, case packs, safety buffer, reserved stock. |
@@ -105,4 +106,5 @@ Conditions are `when(...).then(...)` blocks, and Medusa cannot nest one inside a
 8. ~~Base-price writes~~ (done, as a target of Price Sync).
 9. ~~Order Export~~ (done, reusing the formats and destinations).
 10. ~~SFTP Destination~~ (done: a new `sftp` credential type pinned to the server's host key, using `ssh2`).
-11. Next candidates: an SFTP source for feeds, order totals with discounts and tax, or the AI Agent cluster.
+11. ~~SFTP Source~~ (done; read-only, accepted by all three sync roots).
+12. Next candidates: archiving a processed file, order totals with discounts and tax, or the AI Agent cluster.
