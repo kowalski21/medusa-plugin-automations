@@ -1,4 +1,4 @@
-import { createProductsWorkflow, createProductVariantsWorkflow, updateProductsWorkflow, updateProductVariantsWorkflow } from "@medusajs/medusa/core-flows"
+import { createProductsWorkflow, createProductVariantsWorkflow, updateProductOptionValuesOnProductStep, updateProductsWorkflow, updateProductVariantsWorkflow } from "@medusajs/medusa/core-flows"
 import { planProductImport, type ProductChange, type ProductImportPlan, type ProductImportSnapshot } from "../product-import/plan"
 import { createSyncWorkflow, type SyncResult } from "../sync"
 
@@ -28,6 +28,15 @@ export const productImportWorkflow = createSyncWorkflow<ProductImportSnapshot, P
       applies: (write) => write.update.length > 0,
       run: (write) => {
         updateProductsWorkflow.runAsStep({ input: { products: write.update } })
+      },
+    },
+    {
+      // A variant cannot use an option value its product lacks, so values are added first. The core step
+      // creates the value only if the option has none by that name and links it to this product alone.
+      name: "has-option-value-adds",
+      applies: (write) => write.add_option_values.length > 0,
+      run: (write) => {
+        updateProductOptionValuesOnProductStep(write.add_option_values)
       },
     },
     {

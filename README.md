@@ -251,9 +251,10 @@ already used by a variant of another product always rejects the import.
 the feed has a non-empty description, its description; renames existing variants when the feed's
 variant title differs; and adds variants with new SKUs. Variants the feed does not mention are left
 alone, and it never removes variants. It does not change option values, status, prices, stock or
-anything else. The feed's option names must match the product's, a new variant must use an option
-value the product already has (add new values in the admin first), and an existing variant's option
-values cannot change. Products in the same feed that do not exist yet are still created. Variants manage inventory, so each
+anything else. The feed's option names must match the product's, and an existing variant's option
+values cannot change. A new variant may use an option value the product does not have yet: the
+option gains that value for this product only, which the preview shows as `new_option_values`.
+Products in the same feed that do not exist yet are still created. Variants manage inventory, so each
 variant gets an inventory item you can stock with Inventory Sync. Prices are not set: use Price
 Sync once the products exist.
 

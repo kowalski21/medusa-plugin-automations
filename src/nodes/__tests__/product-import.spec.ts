@@ -88,7 +88,7 @@ describe("planProductImport", () => {
 })
 
 // An existing "blue-shirt" with sizes S and M. S-1 has the title "S"; S-2 is titled "Medium".
-const shirtProduct = { id: "prod_1", handle: "blue-shirt", title: "Blue shirt", description: "Old", options: [{ title: "Size", values: [{ value: "S" }, { value: "M" }, { value: "L" }] }] }
+const shirtProduct = { id: "prod_1", handle: "blue-shirt", title: "Blue shirt", description: "Old", options: [{ id: "opt_1", title: "Size", values: [{ value: "S" }, { value: "M" }, { value: "L" }] }] }
 const shirtVariant = (id: string, sku: string, title: string, size: string, handle = "blue-shirt") =>
   ({ id, sku, title, product: { handle }, options: [{ value: size, option: { title: "Size" } }] })
 const store = (variants = [shirtVariant("var_1", "S-1", "S", "S"), shirtVariant("var_2", "S-2", "Medium", "M")]) => catalog([shirtProduct], variants)
@@ -126,7 +126,7 @@ describe("planProductImport with if_exists update", () => {
     const plan = await update(feed([shirt("S-1", "S"), shirt("S-2", "M", { })], sizes).rows.map((row, index) => ({ ...row, variant_title: index ? "Medium" : "S" })))
     expect(plan.changes[0]).toMatchObject({ action: "unchanged" })
     expect(plan.changes[0]).not.toHaveProperty("fields")
-    expect(plan.write).toEqual({ create: [], update: [], create_variants: [], update_variants: [] })
+    expect(plan.write).toEqual({ create: [], update: [], add_option_values: [], create_variants: [], update_variants: [] })
   })
   it("rejects option changes, mismatched option names and SKUs of other products", async () => {
     expect((await update(feed([shirt("S-1", "XL")], sizes).rows)).issues).toEqual(['SKU "S-1": option values of an existing variant cannot be changed'])
@@ -135,10 +135,17 @@ describe("planProductImport with if_exists update", () => {
     expect((await planProductImport(snapshot(feed([shirt("S-9", "S")], sizes).rows, { if_exists: "update" }), other)).issues)
       .toEqual(['SKU "S-9" is already used by a variant of product "other-shirt"'])
   })
-  it("rejects a new variant whose option value the product does not have", async () => {
-    const plan = await update(feed([shirt("S-3", "XL")], sizes).rows)
-    expect(plan.issues).toEqual(['SKU "S-3": the product has no Size "XL". Add the option value in the admin first'])
-    expect(plan.write.create_variants).toEqual([])
+  it("adds the option values new variants need, for that product only", async () => {
+    const plan = await update(feed([shirt("S-3", "XL"), shirt("S-5", "XXL")], sizes).rows)
+    expect(plan.issues).toEqual([])
+    expect(plan.write.add_option_values).toEqual([{ product_id: "prod_1", product_option_id: "opt_1", add: [{ value: "XL" }, { value: "XXL" }] }])
+    expect(plan.write.create_variants.map(({ sku, options }) => [sku, options.Size])).toEqual([["S-3", "XL"], ["S-5", "XXL"]])
+    expect(plan.changes[0]).toMatchObject({ new_option_values: { Size: ["XL", "XXL"] } })
+  })
+  it("adds nothing when the product already has the value", async () => {
+    const plan = await update(feed([shirt("S-3", "L")], sizes).rows)
+    expect(plan.write.add_option_values).toEqual([])
+    expect(plan.changes[0]).not.toHaveProperty("new_option_values")
   })
   it("still creates the products that are new", async () => {
     const mixed = feed([shirt("S-1", "S"), { handle: "mug", title: "Mug", sku: "MUG-1", size: "" }], { ...sizes })

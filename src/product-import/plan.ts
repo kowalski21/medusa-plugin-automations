@@ -39,6 +39,8 @@ export type ProductChange = {
   reason?: "exists"
   /** Product fields an update changes. */
   fields?: { title?: { from: string; to: string }; description?: { from: string | null; to: string } }
+  /** Option values a new variant needs that the product's option does not have yet, by option name. */
+  new_option_values?: Record<string, string[]>
   /** What an update does to each variant row. Variants the feed does not mention are left alone. */
   variants?: VariantChange[]
 }
@@ -46,6 +48,8 @@ export type ProductChange = {
 export type ProductImportWrite = {
   create: CreateProductWorkflowInputDTO[]
   update: { id: string; title?: string; description?: string }[]
+  /** Values added to a product's options. The value is created if the option lacks it, then linked to the product. */
+  add_option_values: { product_id: string; product_option_id: string; add: { value: string }[] }[]
   create_variants: { product_id: string; title: string; sku: string; options: Record<string, string>; manage_inventory: true; prices: [] }[]
   update_variants: { id: string; title: string }[]
 }
@@ -81,7 +85,7 @@ export function productIssues(handle: string, variants: ProductRow[], rowNumbers
   return issues
 }
 
-type ExistingOption = { title: string; values: string[] }
+type ExistingOption = { id: string; title: string; values: string[] }
 type ExistingProduct = { id: string; handle: string; title: string; description: string | null; options: ExistingOption[] }
 type ExistingVariant = { id: string; title: string; handle: string | undefined; options: Record<string, string> }
 
@@ -93,13 +97,13 @@ export async function planProductImport(
 ): Promise<ProductImportPlan> {
   const changes: ProductChange[] = []
   const issues: string[] = []
-  const write: ProductImportWrite = { create: [], update: [], create_variants: [], update_variants: [] }
+  const write: ProductImportWrite = { create: [], update: [], add_option_values: [], create_variants: [], update_variants: [] }
   if (!rows.length) return { changes, issues, write }
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
 
   const grouped = groupProducts(rows)
   const [{ data: existing }, { data: usedSkus }] = await Promise.all([
-    query.graph({ entity: "product", fields: ["id", "handle", "title", "description", "options.title", "options.values.value"], filters: { handle: grouped.map(([handle]) => handle) } }),
+    query.graph({ entity: "product", fields: ["id", "handle", "title", "description", "options.id", "options.title", "options.values.value"], filters: { handle: grouped.map(([handle]) => handle) } }),
     query.graph({
       entity: "product_variant",
       fields: ["id", "sku", "title", "product.handle", "options.value", "options.option.title"],
@@ -109,7 +113,7 @@ export async function planProductImport(
   const products = new Map<string, ExistingProduct>((existing as any[]).map((product) => [product.handle, {
     id: product.id, handle: product.handle, title: product.title, description: product.description ?? null,
     options: (product.options ?? []).map((option: any) => ({
-      title: option.title, values: (option.values ?? []).map((value: any) => value.value),
+      id: option.id, title: option.title, values: (option.values ?? []).map((value: any) => value.value),
     })),
   }]))
   const variants = new Map<string, ExistingVariant>((usedSkus as any[]).map((variant) => [variant.sku, {
@@ -174,11 +178,6 @@ export async function planProductImport(
     for (const row of group) {
       const owner = variants.get(row.sku)
       if (!owner) {
-        const unknown = current.options.filter(({ title, values }) => !values.includes(row.options[title])).map(({ title }) => `${title} "${row.options[title]}"`)
-        if (unknown.length) {
-          issues.push(`SKU "${row.sku}": the product has no ${unknown.join(" or ")}. Add the option value in the admin first`)
-          continue
-        }
         write.create_variants.push({ product_id: current.id, title: row.variant_title, sku: row.sku, options: row.options, manage_inventory: true, prices: [] })
         variantChanges.push({ sku: row.sku, action: "create", previous_title: null, title: row.variant_title })
       } else if (owner.handle !== handle) {
@@ -192,6 +191,15 @@ export async function planProductImport(
         variantChanges.push({ sku: row.sku, action: "unchanged", previous_title: owner.title, title: row.variant_title })
       }
     }
+    // A new variant may use a value its option does not have yet. The option gains it, for this product only.
+    const newValues: Record<string, string[]> = {}
+    for (const option of current.options) {
+      const added = [...new Set(write.create_variants.filter(({ product_id, sku }) => product_id === current.id && skus.includes(sku))
+        .map(({ options }) => options[option.title]))].filter((value) => !option.values.includes(value))
+      if (!added.length) continue
+      newValues[option.title] = added
+      write.add_option_values.push({ product_id: current.id, product_option_id: option.id, add: added.map((value) => ({ value })) })
+    }
     if (Object.keys(fields).length) {
       write.update.push({ id: current.id, ...(fields.title ? { title: fields.title.to } : {}), ...(fields.description ? { description: fields.description.to } : {}) })
     }
@@ -199,9 +207,10 @@ export async function planProductImport(
     changes.push({
       handle, title: first.title, variant_skus: skus, action: changed ? "update" : "unchanged", product_id: current.id,
       ...(Object.keys(fields).length ? { fields } : {}),
+      ...(Object.keys(newValues).length ? { new_option_values: newValues } : {}),
       variants: variantChanges,
     })
   }
-  const empty: ProductImportWrite = { create: [], update: [], create_variants: [], update_variants: [] }
+  const empty: ProductImportWrite = { create: [], update: [], add_option_values: [], create_variants: [], update_variants: [] }
   return { changes, issues, write: issues.length ? empty : write }
 }

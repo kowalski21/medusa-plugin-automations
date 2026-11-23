@@ -71,7 +71,7 @@ dangerous failures are a truncated feed or a 90% drop.
 Same source/mapping/validator pattern with a different write target:
 
 - ~~**Price Sync**~~ **Built** (`price_sync`): Source, Price Mapping, Validators (Row Count, Price Delta Limit, Price Floor / Ceiling). Writes to an existing price list through `batchPriceListPricesWorkflow`. The list can be named by ID, or by title to be found or created on first apply. Not yet built: writing base prices.
-- ~~**Product Import**~~ **Built** (`product_import`): Source, Product Mapping (one row per variant, options mapped from columns), Validators (Row Count, SKU Pattern). Creates new products as drafts by default, and with `if_exists: update` updates existing ones (title, description, variant titles, new variants; never removes variants). Not yet built: adding new option values to an existing product (Medusa 2.22 links option values per product, so it needs the admin for now), and setting prices or stock in the same import.
+- ~~**Product Import**~~ **Built** (`product_import`): Source, Product Mapping (one row per variant, options mapped from columns), Validators (Row Count, SKU Pattern). Creates new products as drafts by default, and with `if_exists: update` updates existing ones (title, description, variant titles, new variants; never removes variants). A new variant may use a new option value, which is added to that product only. Not yet built: setting prices or stock in the same import.
 - **Order / Fulfillment Export**: root reads Medusa data, a Formatter sub-node shapes it (CSV, JSON, EDI), a Destination sub-node sends it (S3, SFTP, HTTP).
 - **AI Agent**: Model, Tools and Memory ports. Tools could be existing nodes (`query-data`, `http-request`, `run-workflow`) attached as callable capabilities. Biggest idea, most useful.
 
@@ -99,4 +99,5 @@ Medusa cannot nest conditions in a workflow, so `writes` is a list of `{ name, a
 3. ~~Product Import~~ (done, create-only).
 4. ~~Updating existing products~~ (done, for title, description and variants).
 5. ~~Price Sync creating its list on first apply~~ (done, by title).
-6. Next candidates: a catalog export cluster, option-value support for product updates, or base-price writes.
+6. ~~Option-value support for product updates~~ (done: the core `updateProductOptionValuesOnProductStep` adds a value to one product without touching the shared option).
+7. Next candidates: a catalog export cluster, or base-price writes.
