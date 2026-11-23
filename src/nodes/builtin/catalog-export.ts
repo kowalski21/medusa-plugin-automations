@@ -17,8 +17,8 @@ const invalid = (message: string): never => {
 export const EXPORT_FORMAT_KIND = "export-format"
 export const EXPORT_DESTINATION_KIND = "export-destination"
 
-const DEFAULT_MAX_ROWS = 10_000
-const MAX_ROWS_LIMIT = 50_000
+export const DEFAULT_MAX_ROWS = 10_000
+export const MAX_ROWS_LIMIT = 50_000
 const MAX_BYTES = 10 * 1024 * 1024
 const STATUSES = ["any", "draft", "proposed", "published", "rejected"]
 
@@ -35,7 +35,7 @@ type FormatOutput = { content: string; mime_type: string; extension: string }
 /** What a destination sub-node receives. */
 type DestinationInput = { filename: string; content: string; mime_type: string; rows: number }
 
-const attachmentPorts: AttachmentPort[] = [
+export const exportPorts: AttachmentPort[] = [
   { id: "format", label: "Format", kind: EXPORT_FORMAT_KIND, min: 1, max: 1 },
   { id: "destinations", label: "Destinations", kind: EXPORT_DESTINATION_KIND, min: 1 },
 ]
@@ -55,7 +55,7 @@ export const catalogExportNode: NodeDefinition<CatalogExportParameters> = {
   label: "Catalog Export",
   description: "Writes the catalog, one row per variant, to a file in CSV or JSON and sends it to one or more destinations.",
   outputs: ["exported", "rejected"],
-  attachmentPorts,
+  attachmentPorts: exportPorts,
   parameters: {
     type: "object",
     properties: {
@@ -90,23 +90,31 @@ export const catalogExportNode: NodeDefinition<CatalogExportParameters> = {
     if ("tooMany" in catalog) return rejected([`The catalog has more than ${maxRows} variants. Raise the maximum rows, up to ${MAX_ROWS_LIMIT}, or export one status at a time`])
     signal?.throwIfAborted()
 
-    const [formatted] = await runAttachments("format", { columns: catalog.columns, rows: catalog.rows } satisfies FormatInput)
-    if (!formatted) return invalid("attach a format")
-    const { content, mime_type, extension } = formatted.output as FormatOutput
-    const bytes = Buffer.byteLength(content, "utf8")
-    if (bytes > MAX_BYTES) return rejected([`The export is ${Math.round(bytes / 1024 / 1024)} MB, over the ${MAX_BYTES / 1024 / 1024} MB limit. Export one status at a time or lower the maximum rows`])
-
-    const filename = `${base || `catalog-export-${new Date().toISOString().replace(/[:.]/g, "-")}`}.${extension}`
-    const destinations = await runAttachments("destinations", { filename, content, mime_type, rows: catalog.rows.length } satisfies DestinationInput)
-    return {
-      branch: "exported",
-      output: {
-        status: "exported", filename, format: extension, products: catalog.products, rows: catalog.rows.length, bytes,
-        destinations: destinations.map(({ node_name, output }) => ({ node_name, output })),
-      },
-      logs: [`Exported ${catalog.rows.length} variant(s) of ${catalog.products} product(s) to ${destinations.length} destination(s)`],
-    }
+    return sendExport(runAttachments, { base, defaultName: "catalog-export", columns: catalog.columns, rows: catalog.rows, label: `${catalog.rows.length} variant(s) of ${catalog.products} product(s)`, counts: { products: catalog.products } })
   },
+}
+
+/** What a root hands the formats and destinations. Shared by every export root. */
+export async function sendExport(
+  runAttachments: (port: string, input: unknown) => Promise<{ node_name: string; output: unknown }[]>,
+  { base, defaultName, columns, rows, label, counts }: { base: string; defaultName: string; columns: string[]; rows: CatalogRow[]; label: string; counts: Record<string, number> }
+) {
+  const rejected = (issues: string[]) => ({
+    branch: "rejected", output: { status: "rejected", issues }, logs: [`Rejected export: ${issues[0]}`],
+  })
+  const [formatted] = await runAttachments("format", { columns, rows } satisfies FormatInput)
+  if (!formatted) return invalid("attach a format")
+  const { content, mime_type, extension } = formatted.output as FormatOutput
+  const bytes = Buffer.byteLength(content, "utf8")
+  if (bytes > MAX_BYTES) return rejected([`The export is ${Math.round(bytes / 1024 / 1024)} MB, over the ${MAX_BYTES / 1024 / 1024} MB limit. Export fewer rows`])
+
+  const filename = `${base || `${defaultName}-${new Date().toISOString().replace(/[:.]/g, "-")}`}.${extension}`
+  const destinations = await runAttachments("destinations", { filename, content, mime_type, rows: rows.length } satisfies DestinationInput)
+  return {
+    branch: "exported",
+    output: { status: "exported", filename, format: extension, ...counts, rows: rows.length, bytes, destinations: destinations.map(({ node_name, output }) => ({ node_name, output })) },
+    logs: [`Exported ${label} to ${destinations.length} destination(s)`],
+  }
 }
 
 const formatInput = (input: unknown, name: string) => {
