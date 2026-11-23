@@ -124,6 +124,8 @@ const iconFor = (type: string): ReactNode => {
   if (type === "ai_agent" || type === "anthropic_model" || type === "openai_model") return <Sparkles />
   if (type === "agent_query_tool") return <Tools />
   if (type === "agent_http_tool") return <GlobeEurope />
+  if (type === "agent_workflow_tool") return <PlaySolid />
+  if (type === "agent_apply_actions") return <CheckCircle />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -200,6 +202,10 @@ export function describeNode(node: AutomationNode): string | null {
       return text(p.model ?? "claude-sonnet-5-5")
     case "agent_query_tool":
       return Array.isArray(p.entities) && p.entities.length ? trim(`reads ${p.entities.join(", ")}`, 44) : null
+    case "agent_workflow_tool":
+      return p.workflow_id ? trim(`proposes ${p.workflow_id}`, 44) : null
+    case "agent_apply_actions":
+      return Array.isArray(p.allowed_workflows) && p.allowed_workflows.length ? trim(`may run ${p.allowed_workflows.join(", ")}`, 44) : null
     case "agent_http_tool":
       return p.base_url ? trim(`GET ${p.base_url}`, 44) : null
     case "product_sku_pattern":

@@ -20,6 +20,8 @@ export const DEFAULT_TOKEN_BUDGET = 50_000
 export const TOKEN_BUDGET_LIMIT = 500_000
 /** Calls the model may ask for in one turn. */
 const MAX_CALLS_PER_TURN = 10
+/** Actions an agent may propose in one run, so a person is never asked to approve a flood. */
+export const MAX_PROPOSALS = 10
 
 /** The conversation, in the shape of Anthropic's Messages API, which every model node speaks. */
 export type AgentBlock =
@@ -33,7 +35,14 @@ export type ModelInput = { system: string; messages: AgentMessage[]; tools: Tool
 export type ModelOutput = { content: AgentBlock[]; stop_reason: string; usage: { input_tokens: number; output_tokens: number } }
 /** What a tool node answers to `{ action: "describe" }` and to `{ action: "call", arguments }`. */
 export type ToolDescription = { description: string; input_schema: Record<string, unknown> }
-export type ToolResult = { text: string; is_error?: boolean }
+/**
+ * A tool that changes things does not do it: it answers with a proposal, which the root collects as `proposed_actions`
+ * for a person to approve before an Apply node runs it.
+ */
+export type ToolProposal = { summary: string; workflow_id: string; input: unknown }
+export type ToolResult = { text: string; is_error?: boolean; proposal?: ToolProposal }
+/** One thing the agent proposed. `id` is what the apply step logs and runs it under. */
+export type ProposedAction = ToolProposal & { id: string; tool: string }
 
 type AgentParameters = { prompt?: string; system?: string; max_steps?: number; token_budget?: number }
 
@@ -98,9 +107,14 @@ export const aiAgentNode: NodeDefinition<AgentParameters> = {
     const messages: AgentMessage[] = [{ role: "user", content: prompt }]
     const usage = { input_tokens: 0, output_tokens: 0 }
     const calls: { tool: string; ok: boolean }[] = []
+    const proposed: ProposedAction[] = []
     const finish = (status: "completed" | "stopped", text: string, steps: number, reason?: string) => ({
       branch: status,
-      output: { status, text, steps, tool_calls: calls, usage, ...(reason ? { reason } : {}) },
+      output: {
+        status, text, steps, tool_calls: calls, usage, ...(reason ? { reason } : {}),
+        // For a person to read in an approval's message, and for the Apply node to run once it is approved.
+        proposed_actions: proposed, proposal_summary: proposed.map((action, index) => `${index + 1}. ${action.summary}`).join("\n"),
+      },
       logs: [status === "completed" ? `Answered after ${steps} model call(s) and ${calls.length} tool call(s)` : `Stopped: ${reason}`],
     })
 
@@ -140,6 +154,10 @@ export const aiAgentNode: NodeDefinition<AgentParameters> = {
             if (signal?.aborted) throw error
             result = { text: `The tool failed: ${(error as Error)?.message ?? String(error)}`, is_error: true }
           }
+        }
+        if (result.proposal && !result.is_error) {
+          if (proposed.length >= MAX_PROPOSALS) result = { text: `Too many proposed actions. At most ${MAX_PROPOSALS} can be proposed in one run.`, is_error: true }
+          else proposed.push({ ...result.proposal, id: `action_${proposed.length + 1}`, tool: use.name })
         }
         calls.push({ tool: use.name, ok: !result.is_error })
         results.push({ type: "tool_result", tool_use_id: use.id, content: result.text, ...(result.is_error ? { is_error: true } : {}) })

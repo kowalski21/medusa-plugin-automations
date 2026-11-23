@@ -1,9 +1,11 @@
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import type { JsonSchema } from "../../discovery/schema"
+import { validateAgainstSchema } from "../../discovery/validate-input"
 import type { NodeDefinition } from "../registry"
 import { AGENT_TOOL_KIND, type ToolDescription, type ToolResult } from "./ai-agent"
 import { httpRequestNode } from "./http-request"
 import { isObject } from "./list-helpers"
+import { assertRunnable } from "./run-workflow"
 
 /** What a tool may hand back to the model. A larger answer is refused, never cut short, so the model asks for less. */
 export const MAX_RESULT_CHARS = 20_000
@@ -189,6 +191,67 @@ export const agentHttpTool: NodeDefinition<HttpToolParameters> = {
       return status >= 400 ? { output: { ...result.output, is_error: true } } : result
     } catch (error) {
       return fail(`the request failed: ${(error as Error)?.message ?? String(error)}`)
+    }
+  },
+}
+
+type WorkflowToolParameters = { description?: string; workflow_id?: string; input_schema?: Record<string, unknown> }
+const MAX_SUMMARY_CHARS = 400
+
+/** True when a value, at any depth, is text an automation would evaluate as an expression. */
+const hasExpression = (value: unknown): boolean =>
+  typeof value === "string" ? value.startsWith("=") : Array.isArray(value) ? value.some(hasExpression) : isObject(value) ? Object.values(value).some(hasExpression) : false
+
+export const agentWorkflowTool: NodeDefinition<WorkflowToolParameters> = {
+  type: "agent_workflow_tool",
+  label: "Propose Workflow Tool",
+  description: "Lets an AI Agent propose running one Medusa workflow. Nothing runs until a person approves it and an Apply Agent Actions node runs it.",
+  attachmentKind: AGENT_TOOL_KIND,
+  parameters: {
+    type: "object",
+    required: ["workflow_id", "input_schema"],
+    properties: {
+      description: { type: "string", title: "What it is for", description: "Told to the model, such as: Marks an order as needing a call." },
+      workflow_id: { type: "string", title: "Workflow", description: "The id of a registered workflow. It is run with exactly the input the agent proposes." },
+      input_schema: { type: "object", title: "Input schema", additionalProperties: {}, description: "A JSON Schema (type object, with properties) for the workflow's input. The agent must follow it, and a proposal that does not is refused. Describe each property, and list the required ones." },
+    },
+  },
+  check: ({ workflow_id, input_schema }) => {
+    const errors: string[] = []
+    if (typeof workflow_id !== "string" || !workflow_id.trim()) errors.push("parameters.workflow_id is required")
+    else if (!workflow_id.startsWith("=")) {
+      try { assertRunnable(workflow_id) } catch (error) { errors.push(`parameters.workflow_id: ${(error as Error).message.replace(/^run_workflow: /, "")}`) }
+    }
+    if (input_schema !== undefined && !(isObject(input_schema) && input_schema.type === "object" && isObject(input_schema.properties))) {
+      errors.push('parameters.input_schema: must be a JSON Schema with type "object" and properties')
+    }
+    return errors
+  },
+  execute: async ({ parameters, input }) => {
+    const workflowId = parameters.workflow_id?.trim()
+    const schema = parameters.input_schema
+    if (!workflowId || !isObject(schema) || schema.type !== "object" || !isObject(schema.properties)) return refuse("propose tool: set the workflow and an input schema of type object with properties")
+    assertRunnable(workflowId)
+    const request = toolInput(input)
+    if (request.action === "describe") {
+      return {
+        output: {
+          description: `${parameters.description?.trim() || `Runs the workflow ${workflowId}.`} This does not run now: it proposes the action, and a person approves or rejects it later.`,
+          input_schema: schema,
+        } satisfies ToolDescription,
+      }
+    }
+    const args = isObject(request.arguments) ? request.arguments : {}
+    const problems = validateAgainstSchema(args, schema, {}, "input")
+    if (hasExpression(args)) problems.push("input: no value may start with =")
+    if (problems.length) return fail(`the proposal is not valid: ${problems.slice(0, 5).join("; ")}`)
+    const detail = JSON.stringify(args)
+    const summary = `${parameters.description?.trim() || workflowId}: ${detail.length > MAX_SUMMARY_CHARS ? `${detail.slice(0, MAX_SUMMARY_CHARS)}...` : detail}`
+    return {
+      output: {
+        text: "Proposed, not run. A person will approve or reject it; you will not see the outcome in this conversation.",
+        proposal: { summary, workflow_id: workflowId, input: args },
+      } satisfies ToolResult,
     }
   },
 }

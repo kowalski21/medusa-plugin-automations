@@ -10,7 +10,7 @@ type RunWorkflowParameters = {
 
 type NestedCompensation = { transaction: unknown; transaction_id: string }
 
-function assertRunnable(workflowId: unknown): asserts workflowId is string {
+export function assertRunnable(workflowId: unknown): asserts workflowId is string {
   if (!workflowId || typeof workflowId !== "string") {
     throw new MedusaError(
       MedusaError.Types.INVALID_DATA,

@@ -391,6 +391,11 @@ Like the other clusters, the root owns the job and sub-nodes plug into its ports
     never another host. Only GET is sent, redirects are not followed, and the HTTP request node's rules apply, so
     this server and cloud metadata addresses are refused. An optional credential is sent only to hosts it allows.
 
+  - **Propose Workflow Tool** is how an agent *changes* things, and it never does it itself. You give it a
+    **workflow id** and an **input schema** (JSON Schema, `type: object` with `properties`). When the agent calls it, the
+    arguments are checked against the schema and recorded as a **proposal**; the workflow is not run. A proposal that
+    does not fit the schema, or has a value starting with `=`, is refused and the model is told why.
+
 The agent is told the task (**Task**, which can be an expression such as `{{ $trigger.data.question }}`) and
 optional standing **Instructions**. It then calls the model, runs the tools the model asks for, and gives the
 results back until the model answers. A tool that fails or is refused is reported to the model as an error, and the
@@ -399,7 +404,19 @@ the same plus a `reason`, and follows when the agent used all its **model calls*
 **token budget** (50,000 input and output tokens by default, up to 500,000), or the model ended without an answer
 (cut off by its token limit, say). `text` is then whatever the model had written.
 
-- **Read-only on purpose.** The tools cannot change anything. Give the agent's `text` to later nodes as data: it is
+- **Changes need a person.** The agent's output always has `proposed_actions` (up to 10) and `proposal_summary`, a
+  numbered text for a person to read. To act on them, follow the agent's `completed` output with a **Human approval**
+  node (its message can be `{{ $json.proposal_summary }}`), and its `approved` output with **Apply Agent Actions**.
+  That node runs the proposals only when the input says they were approved, and only the workflows in its **Workflows
+  it may run** list, whatever the agent proposed. If any proposal names another workflow, it is refused before the first
+  one runs. It needs durable mode, as the approval does.
+  - Each action runs in its own transaction, one after another. If one fails, the node stops and follows `failed`
+    (with `applied`, `failed` and `skipped` in its output) instead of raising an error, because a retry would run the
+    actions already done a second time.
+  - If a node after it fails for good, the actions are undone with each workflow's own compensation, newest first.
+  - A rejected or timed-out approval runs nothing. The workflows themselves decide what an action can do, so give the
+    schema only the fields the task needs.
+- **Tools that only read.** Query Data and HTTP GET cannot change anything. Give the agent's `text` to later nodes as data: it is
   the model's words, and a record or web page it read may have tried to steer it. The agent is told to treat tool
   results as data and not instructions, which lowers the risk, not to zero.
 - **What leaves your server.** Whatever the tools read, and the task, goes to the model provider. List only the fields
@@ -408,7 +425,7 @@ the same plus a `reason`, and follows when the agent used all its **model calls*
   output, so you can see what the agent asked for and what it was given. This includes the data the tools read.
 - **Cost.** Every step sends the whole conversation again, so the token budget is the real limit on cost. An agent
   stopped by it still used what it spent.
-- Not built yet: tools that write, memory between runs, and streaming. A model node
+- Not built yet: memory between runs and streaming. A model node
   for another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
   Messages API) and return `{ content, stop_reason, usage }`.
 
