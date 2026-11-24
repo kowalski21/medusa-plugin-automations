@@ -31,6 +31,8 @@ type Props = {
   onChange: (patch: Partial<Omit<AutomationNode, "id">>) => void
   onAddAttachment?: (port: string, child: NodeTypeInfo) => void
   onDelete?: () => void
+  /** Shown in the Trigger node's panel: how the automation starts. */
+  triggerPanel?: React.ReactNode
 }
 
 const OPTIONS = [
@@ -160,7 +162,7 @@ const Tab = ({ active, onClick, children }: { active: boolean; onClick: () => vo
 )
 
 /** Edits a node: its name, its settings as a form (or JSON), and its retry options. */
-export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, onSwitchSimple, switching, onChange, onAddAttachment, onDelete }: Props) {
+export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, problems, automationId, onSwitchDurable, onSwitchSimple, switching, onChange, onAddAttachment, onDelete, triggerPanel }: Props) {
   const [mode, setMode] = useState<"form" | "json">("form")
 
   const workflowId = node.type.startsWith("workflow:") ? node.type.slice("workflow:".length) : undefined
@@ -244,6 +246,8 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         <Label size="small" weight="plus">Type</Label>
         <Text size="small" className="text-ui-fg-subtle" style={{ fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" }}>{node.type}</Text>
       </div>
+
+      {node.type === "trigger" && triggerPanel}
 
       {ports.map((port) => {
         const attached = graph.attachments?.filter((wire) => wire.target === node.id && wire.port === port.id) ?? []

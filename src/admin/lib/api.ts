@@ -186,6 +186,8 @@ export const useSaveAutomation = (id: string) => {
   return useMutation({
     mutationFn: (input: {
       graph?: AutomationGraph
+      /** How the automation starts, when it was changed. */
+      triggers?: unknown[]
       layout: SavedLayout
       metadata: Automation["metadata"]
     }) =>
@@ -193,6 +195,7 @@ export const useSaveAutomation = (id: string) => {
         method: "POST",
         body: {
           ...(input.graph ? { graph: input.graph } : {}),
+          ...(input.triggers ? { triggers: input.triggers } : {}),
           metadata: { ...(input.metadata ?? {}), layout: input.layout },
         },
       }),

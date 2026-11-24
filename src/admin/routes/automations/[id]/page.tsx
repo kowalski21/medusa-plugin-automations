@@ -13,6 +13,8 @@ import { RunLog } from "../../../components/flow/run-log"
 import { TestRunPanel } from "../../../components/flow/test-panel"
 import { Palette, type PaletteItem } from "../../../components/flow/palette"
 import { TriggerSettings } from "../../../components/trigger-settings"
+import { sameTriggers, TriggersEditor, triggersForSave, triggersProblem } from "../../../components/triggers-editor"
+import { triggersOf, type TriggerConfig } from "../../../../triggers"
 import { VersionPanel } from "../../../components/flow/version-panel"
 import {
   savedLayout,
@@ -127,6 +129,8 @@ const AutomationPage = () => {
   const [draft, setDraft] = useState<AutomationGraph | null>(null)
   const [draftPositions, setDraftPositions] = useState<Positions>({})
   const [draftNotes, setDraftNotes] = useState<Note[]>([])
+  // how the automation starts, while it is being edited: saved with the graph
+  const [draftTriggers, setDraftTriggers] = useState<TriggerConfig[] | null>(null)
   const [problems, setProblems] = useState<GraphProblems | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)
@@ -139,8 +143,10 @@ const AutomationPage = () => {
   const editing = draft !== null
   // nodes moved since editing began count as unsaved too
   const [moved, setMoved] = useState(false)
+  const savedAutomation = automation.data?.automation
+  const triggersChanged = draftTriggers !== null && savedAutomation !== undefined && !sameTriggers(draftTriggers, triggersOf(savedAutomation))
   const unsaved =
-    draft !== null && (moved || !sameGraph(draft, automation.data?.automation.graph ?? draft))
+    draft !== null && (moved || triggersChanged || !sameGraph(draft, savedAutomation?.graph ?? draft))
 
   // leaving the page, or closing the tab, with unsaved edits asks first
   const blocker = useBlocker(
@@ -494,6 +500,7 @@ const AutomationPage = () => {
       }
     }
     setDraft(graph)
+    setDraftTriggers(triggersOf(a))
     setDraftPositions(placed)
     setDraftNotes(savedNotes(a))
     setProblems(null)
@@ -507,6 +514,7 @@ const AutomationPage = () => {
     setMoved(false)
     history.clear()
     setDraft(null)
+    setDraftTriggers(null)
     setDraftNotes([])
     setProblems(null)
     setNotice(null)
@@ -537,13 +545,20 @@ const AutomationPage = () => {
 
   const onSave = () => {
     if (!draft) return
+    const missing = triggersChanged && draftTriggers ? triggersProblem(draftTriggers) : null
+    if (missing) {
+      setSelectedId(draft.nodes.find((n) => n.type === "trigger")?.id ?? null)
+      setNotice(`The trigger is not finished. ${missing}`)
+      return
+    }
+    setNotice(null)
     const layout: Positions = {}
     for (const node of draft.nodes) {
       const position = draftPositions[node.id]
       if (position) layout[node.id] = { x: Math.round(position.x), y: Math.round(position.y) }
     }
     save.mutate(
-      { graph: changed ? draft : undefined, layout, metadata: { ...(a.metadata ?? {}), notes: draftNotes.map((n) => ({ ...n, x: Math.round(n.x), y: Math.round(n.y) })) } },
+      { graph: changed ? draft : undefined, triggers: triggersChanged && draftTriggers ? triggersForSave(draftTriggers) : undefined, layout, metadata: { ...(a.metadata ?? {}), notes: draftNotes.map((n) => ({ ...n, x: Math.round(n.x), y: Math.round(n.y) })) } },
       {
         onSuccess: () => {
           // A selected run may belong to the version before this save. Leave historical
@@ -808,6 +823,12 @@ const AutomationPage = () => {
                   setSelectedId(node.id)
                 }}
                 onDelete={() => handlers.onDeleteNodes([selectedNode.id])}
+                triggerPanel={draftTriggers && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <TriggersEditor automation={a} triggers={draftTriggers} onChange={setDraftTriggers} />
+                    <Text size="xsmall" className="text-ui-fg-subtle">Saved with the rest of your changes. Active and Execution stay under Trigger.</Text>
+                  </div>
+                )}
               />
             ) : selectedIds.length > 1 ? (
               <Text size="small" className="text-ui-fg-subtle">
