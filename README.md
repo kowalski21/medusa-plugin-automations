@@ -1,29 +1,72 @@
 # medusa-plugin-automations
 
-User-defined automations for Medusa v2: a trigger starts a graph of nodes, and
-node settings can use n8n-style expressions such as
+**Automations for Medusa, built into the admin.** Turn the jobs every store ends up needing (stock feeds, price updates,
+order exports, alerts, follow-up emails, AI-assisted reviews) into flows you build and change with clicks, instead of custom
+workflows, scripts and redeploys.
+
+A trigger starts a graph of nodes. Each node does one thing: find orders, check a condition, update prices, send a message,
+ask a person to approve. Settings can use n8n-style expressions, such as
 `=Order {{ $json.id }} is {{ $json.total > 10000 ? "large" : "small" }}`.
+
+## Why use it
+
+- **It knows commerce.** Over 75 built-in nodes, with dedicated ones for orders, customers, inventory, prices, product import
+  and catalog or order export. They come with guard rails: price floors and ceilings, stock-swing limits, row-count checks,
+  and review before anything is created.
+- **It lives in your admin.** No extra server and no separate login. You build, test, version and watch runs on the same
+  screens your team already uses, and every run keeps a per-node log.
+- **A person stays in charge.** An AI agent can read your store but only proposes changes. Nothing runs until someone approves
+  it. Outbound requests pass an address guard, saved credentials are encrypted and kept out of run logs, and file uploads are
+  for signed-in admin users only.
+- **It is not a black box.** Automations are plain data: export one to JSON, review it, duplicate it, restore an earlier
+  version, or replay a run.
+
+## What you can build
+
+| Automation | Nodes it uses |
+| --- | --- |
+| Nightly supplier price feed, with a floor and ceiling and a limit on big changes | Price Sync, SFTP Source, Price Floor / Ceiling, Price Delta Limit |
+| Warehouse stock feed every 15 minutes, refused if it looks wrong | Inventory Sync, SFTP Source, Row Count Sanity, Delta Limit |
+| Upload a stock CSV or Excel file and apply it | Uploaded CSV or Excel, Inventory Sync |
+| Yesterday's orders to finance every morning | Order Export, CSV Format, SFTP Destination |
+| AI second opinion on high-value orders, with approval before any action | AI Agent, Query Data Tool, Human approval, Apply Agent Actions |
+| Low-stock alert for purchasing | Query data, Filter, Send email |
+| Welcome a customer to VIP when they pass a spend threshold | Event trigger, Find Customers, Find Orders, Get / set metadata, Send email |
+| Save uploaded files to S3 with a unique name | Uploaded Files, Loop, S3 storage |
+| Preview an order message or text before it goes out | Show notification, Send email or Send SMS with Show instead of sending |
+
+Starter templates in the editor cover many of these. [`commerce-automations.md`](commerce-automations.md) lists 28 more
+ideas that the current nodes can build, and [`clusters.md`](clusters.md) explains how the larger jobs (Inventory Sync, Price Sync,
+Product Import, exports, AI Agent) are put together from replaceable parts.
+
+## Quick start
+
+1. Add the plugin and run the migration: see [Install](#install).
+2. Open `Automations` in the admin sidebar, create an automation and start from a template, or drag nodes onto the canvas.
+3. Use `Test run` to run it now and read what each node received and produced, then switch it on.
+
+## How it runs
 
 Automations are stored as data and run in one of two modes (`execution_mode`):
 
 - `simple` (default): one workflow, `run-automation`, interprets whichever graph
   it is asked to run. Nothing is registered per automation.
 - `durable`: every version of the graph is compiled into its own workflow
-  (`automation-<id>-v<version>`) with one step per node. See
-  [Durable mode](#durable-mode).
+  (`automation-<id>-v<version>`) with one step per node, so a run can retry, wait, time out and roll back.
+  See [Durable mode](#durable-mode).
 
 Each execution is stored in the workflow engine for seven days, and the full
 per-node log is kept on the `automation_run` record.
 
-Status: early. The expression engine, graph runner and address guard are unit
-tested. An integration suite boots the plugin as a Medusa app on Postgres with
-the Redis event bus and workflow engine and exercises create, validate, run,
-failure recording, event triggers, webhooks and the address guard. It has not
-yet been published to a registry. It has been installed from a packed tarball
-into a separate app and checked with two server processes sharing one Postgres
-and Redis, including killing one mid-run. The admin has a list page, a flow
-editor with test runs and version history, and a workflow catalog (see
-[Admin](#admin)).
+## Status
+
+Early software: try it on a staging store first, and read [Not built yet](#not-built-yet) for the known gaps. It has not
+yet been published to a registry.
+
+The expression engine, graph runner and address guard are unit tested. An integration suite boots the plugin as a Medusa app on
+Postgres with the Redis event bus and workflow engine and exercises create, validate, run, failure recording, event triggers,
+webhooks, file uploads and the address guard. The plugin has been installed from a packed tarball into a separate app and checked
+with two server processes sharing one Postgres and Redis, including killing one mid-run.
 
 ## Admin
 
