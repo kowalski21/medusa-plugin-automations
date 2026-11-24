@@ -464,6 +464,9 @@ are removed again.
   out as `text`. Excel files are always kept.
 - **Keep the file** (on by default, on the Uploaded nodes) leaves the upload in the File Module. Turn it off and the node deletes
   the file once it has read it. A file the node refuses stays, so a bad upload can be looked at.
+- **Trying an upload node:** in a node's **Test data** panel, **Choose file** and **Run with this file** run that node on its own
+  with the files you chose, as if the run had started with them. They are removed again afterwards and nothing is recorded in the
+  run history. (`POST /admin/automations/<id>/nodes/<nodeId>/upload`, multipart, with the form's unsaved settings as `parameters`.)
 - Only a run an admin user starts by hand carries files. A webhook, schedule or event cannot name a stored file, and these
   nodes refuse such a run.
 - There is no new trigger type: an upload is a manual run with files. A public, token-based upload URL is not offered.

@@ -332,7 +332,7 @@ export function Field({ schema, definitions, value, onChange, label, required, d
       case "boolean":
         control = (
           <Row fx={fx}>
-            <Switch checked={value === true} onCheckedChange={(checked) => onChange(checked)} />
+            <Switch checked={value === undefined ? shape.default === true : value === true} onCheckedChange={(checked) => onChange(checked)} />
           </Row>
         )
         break

@@ -1,10 +1,14 @@
 import { Button, Label, StatusBadge, Text, Textarea } from "@medusajs/ui"
 import { useState } from "react"
 import type { AutomationNode, NodeRun } from "../../../types"
-import { useRunNode } from "../../lib/api"
+import { useRunNode, useRunNodeWithFiles } from "../../lib/api"
+import { uploadProblem } from "../../lib/upload-files"
 import { ErrorAlert } from "./error-alert"
+import { FileChooser } from "./file-chooser"
 
 const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
+/** The nodes that take files an admin user uploads. */
+const TAKES_FILES = ["uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf"]
 const pretty = (value: unknown) => JSON.stringify(value ?? null, null, 2)
 
 const SOURCE: Record<string, string> = {
@@ -24,7 +28,13 @@ type Props = {
 
 /** Try one node on real data, and pin sample data on it. */
 export function NodeData({ node, automationId, lastOutput, onPin }: Props) {
-  const run = useRunNode(automationId)
+  const plain = useRunNode(automationId)
+  const withFiles = useRunNodeWithFiles(automationId)
+  const [files, setFiles] = useState<File[]>([])
+  const [usedFiles, setUsedFiles] = useState(false)
+  const takesFiles = TAKES_FILES.includes(node.type)
+  // whichever way the node was tried last
+  const run = usedFiles ? withFiles : plain
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -57,15 +67,31 @@ export function NodeData({ node, automationId, lastOutput, onPin }: Props) {
           size="small"
           variant="secondary"
           isLoading={run.isPending}
-          onClick={() => run.mutate({ nodeId: node.id, type: node.type, parameters: node.parameters })}
+          onClick={() => { setUsedFiles(false); plain.mutate({ nodeId: node.id, type: node.type, parameters: node.parameters }) }}
         >
           Run this node
         </Button>
       </div>
-      <Text size="xsmall" className="text-ui-fg-muted">
-        Runs this node alone with its current settings, on the input it had in the last run (or the pinned data of the
-        node before it). Its effects are real. Nothing is recorded in the run history.
-      </Text>
+      {takesFiles && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <FileChooser
+            files={files}
+            onChange={setFiles}
+            hint="This node gets a file when its run is started with one, from Test run or the upload endpoint. To try it here, choose a file: it is used as if the run had started with it, and removed again afterwards."
+          />
+          <div>
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={!files.length || uploadProblem(files) !== null}
+              isLoading={withFiles.isPending}
+              onClick={() => { setUsedFiles(true); withFiles.mutate({ nodeId: node.id, type: node.type, parameters: node.parameters, files }) }}
+            >
+              Run with {files.length > 1 ? "these files" : "this file"}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {run.isError && <ErrorAlert>{(run.error as Error).message}</ErrorAlert>}
 
@@ -73,7 +99,7 @@ export function NodeData({ node, automationId, lastOutput, onPin }: Props) {
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <StatusBadge color={result.status === "success" ? "green" : "red"}>{result.status === "success" ? "Succeeded" : "Failed"}</StatusBadge>
-            <Text size="xsmall" className="text-ui-fg-subtle">used {SOURCE[run.data!.input_source]}</Text>
+            <Text size="xsmall" className="text-ui-fg-subtle">{usedFiles ? "used the file you chose" : `used ${SOURCE[run.data!.input_source]}`}</Text>
           </div>
           {result.error && <ErrorAlert>{result.error}</ErrorAlert>}
           {hasOutput && (

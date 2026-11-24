@@ -1,7 +1,9 @@
 import { Button, Heading, Label, Text, Textarea } from "@medusajs/ui"
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { useRunAutomation, useUploadRun, type Automation, type AutomationRun } from "../../lib/api"
+import { uploadProblem } from "../../lib/upload-files"
 import { ErrorAlert } from "./error-alert"
+import { FileChooser } from "./file-chooser"
 
 type Props = {
   automation: Automation
@@ -21,7 +23,6 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
   const run = useRunAutomation(automation.id)
   const upload = useUploadRun(automation.id)
   const [files, setFiles] = useState<File[]>([])
-  const picker = useRef<HTMLInputElement>(null)
   const receivesFile = (automation.graph?.nodes ?? []).some((node) => ["uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf"].includes(node.type))
 
   const start = () => {
@@ -75,31 +76,11 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
           <Label size="small" weight="plus">
             Files to upload
           </Label>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              style={{ display: "none" }}
-              onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 10))}
-            />
-            <Button size="small" variant="secondary" onClick={() => picker.current?.click()}>
-              {files.length ? "Choose other files" : "Choose files"}
-            </Button>
-            {files.length > 0 && (
-              <button type="button" className="text-ui-fg-interactive" onClick={() => { setFiles([]); if (picker.current) picker.current.value = "" }}>
-                <Text size="small">remove</Text>
-              </button>
-            )}
-          </div>
-          {files.map((f) => (
-            <Text key={f.name + f.size} size="small">
-              {f.name} ({Math.ceil(f.size / 1024)} KB)
-            </Text>
-          ))}
-          <Text size="xsmall" className="text-ui-fg-muted">
-            Up to 10 files, 10 MB each and 50 MB together. They are kept in the File Module. The first is <code>$trigger.data.file</code>, all of them are <code>$trigger.data.files</code>; the JSON above is sent as the form's other fields (<code>$trigger.data.fields</code>).
-          </Text>
+          <FileChooser
+            files={files}
+            onChange={setFiles}
+            hint={<>Up to 10 files, 10 MB each and 50 MB together. They are kept in the File Module. The first is <code>$trigger.data.file</code>, all of them are <code>$trigger.data.files</code>; the JSON above is sent as the form's other fields (<code>$trigger.data.fields</code>).</>}
+          />
         </div>
       )}
 
@@ -112,7 +93,7 @@ export function TestRunPanel({ automation, lastRun, sample, onStarted }: Props) 
       )}
 
       <div>
-        <Button size="small" onClick={start} isLoading={run.isPending || upload.isPending}>
+        <Button size="small" onClick={start} isLoading={run.isPending || upload.isPending} disabled={uploadProblem(files) !== null}>
           Run
         </Button>
       </div>

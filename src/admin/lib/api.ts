@@ -254,6 +254,12 @@ export const useRunAutomation = (id: string) => {
   })
 }
 
+/**
+ * The SDK sends every request as JSON and stringifies its body, which turns a FormData into "{}". Clearing the content type lets the
+ * browser write the multipart one, with its boundary.
+ */
+const MULTIPART = { "content-type": null } as unknown as Record<string, string>
+
 /** Starts the saved automation with the files the person chose (up to 10). `fields` are sent as the form's other text fields. */
 export const useUploadRun = (id: string) => {
   const client = useQueryClient()
@@ -262,7 +268,7 @@ export const useUploadRun = (id: string) => {
       const body = new FormData()
       for (const file of files) body.append("file", file)
       for (const [key, value] of Object.entries(fields ?? {})) body.append(key, typeof value === "string" ? value : JSON.stringify(value))
-      return sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/upload`, { method: "POST", body })
+      return sdk.client.fetch<{ run: AutomationRun }>(`/admin/automations/${id}/upload`, { method: "POST", body, headers: MULTIPART })
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ["automation-runs", id] }),
   })
@@ -282,6 +288,18 @@ export const useRunNode = (automationId: string) =>
         method: "POST",
         body: { type: args.type, parameters: args.parameters },
       }),
+  })
+
+/** Runs one node that receives files on its own, with files chosen in the editor. They are removed again afterwards. */
+export const useRunNodeWithFiles = (automationId: string) =>
+  useMutation({
+    mutationFn: (args: { nodeId: string; type: string; parameters?: Record<string, unknown>; files: File[] }) => {
+      const body = new FormData()
+      for (const file of args.files) body.append("file", file)
+      body.append("type", args.type)
+      if (args.parameters) body.append("parameters", JSON.stringify(args.parameters))
+      return sdk.client.fetch<NodeTryResult>(`/admin/automations/${automationId}/nodes/${args.nodeId}/upload`, { method: "POST", body, headers: MULTIPART })
+    },
   })
 
 const refreshCatalog = (client: ReturnType<typeof useQueryClient>, workflowId: string) =>

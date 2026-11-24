@@ -173,6 +173,38 @@ medusaIntegrationTestRunner({
       expect(book.rows).toEqual([["sku", "name", "qty"], ["A-1", "Café ünï – 日本", "3"], ["B-2", "=SUM(A1)", "4.5"]])
     })
 
+    it("tries a node on its own with a chosen file, using the form's unsaved settings, and leaves no file behind", async () => {
+      const automation = await create("uploaded_csv")
+      const trial = (parts: any[], fields: Record<string, string> = {}) => {
+        const body = many(parts)
+        for (const [key, value] of Object.entries(fields)) body.append(key, value)
+        return api.post(`/admin/automations/${automation.id}/nodes/file/upload`, body, { headers: adminHeaders.headers })
+      }
+      const { data } = await trial([{ name: "a.csv", content: "sku;qty\nA;3\n" }], { parameters: JSON.stringify({ delimiter: ";", required_columns: ["sku"] }) })
+      expect(data.node_run.status).toBe("success")
+      expect(data.node_run.output).toMatchObject({ rows: [{ sku: "A", qty: "3" }], count: 1 })
+      expect(data.files).toHaveLength(1)
+      await expect(stored(data.files[0].id)).rejects.toBeDefined()
+      // a refusal comes back as the node's failure, and the file is gone too
+      const bad = (await trial([{ name: "a.csv", content: "sku\nA\n" }], { parameters: JSON.stringify({ required_columns: ["price"] }) })).data
+      expect(bad.node_run.status).toBe("failed")
+      expect(bad.node_run.error).toContain('no "price" column')
+      await expect(stored(bad.files[0].id)).rejects.toBeDefined()
+      // nothing was recorded
+      expect((await api.get(`/admin/automations/${automation.id}/runs`, adminHeaders)).data.runs ?? []).toHaveLength(0)
+    })
+
+    it("only lets a node that receives files be tried with files, and needs a file", async () => {
+      const plain = await create("log", { label: "x" })
+      const refused = await api.post(`/admin/automations/${plain.id}/nodes/file/upload`, many([{ name: "a.csv", content: "a\n1\n" }]), { headers: adminHeaders.headers }).catch((e) => e.response)
+      expect(refused.status).toBe(400)
+      expect(refused.data.message).toContain("Only a node that receives files")
+      const receiver = await create("uploaded_csv")
+      const none = await api.post(`/admin/automations/${receiver.id}/nodes/file/upload`, new FormData(), { headers: adminHeaders.headers }).catch((e) => e.response)
+      expect(none.status).toBe(400)
+      expect(none.data.message).toContain("Choose at least one file")
+    })
+
     it("is for signed-in admin users only", async () => {
       const automation = await create("uploaded_csv")
       const anonymous = await api.post(`/admin/automations/${automation.id}/upload`, form("a.csv", "a\n1\n")).catch((e) => e.response)

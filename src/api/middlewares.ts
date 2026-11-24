@@ -35,6 +35,11 @@ export default defineMiddlewares({
     },
     {
       method: ["POST"],
+      matcher: "/admin/automations/:id/nodes/:nodeId/upload",
+      middlewares: [receiveFile],
+    },
+    {
+      method: ["POST"],
       matcher: "/admin/automations",
       middlewares: [validateAndTransformBody(AdminCreateAutomation)],
     },

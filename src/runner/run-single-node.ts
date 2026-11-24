@@ -17,6 +17,8 @@ export type RunSingleNodeInput = {
   lastRun?: { id: string; trigger: AutomationTrigger; node_runs?: NodeRun[] } | null
   /** Used as is when given. */
   input?: unknown
+  /** The trigger the node sees instead of the last run's, such as one that carries the files chosen for a trial. */
+  trigger?: AutomationTrigger
 }
 
 export type RunSingleNodeResult = {
@@ -40,6 +42,7 @@ export async function runSingleNode({
   container,
   lastRun,
   input,
+  trigger: givenTrigger,
 }: RunSingleNodeInput): Promise<RunSingleNodeResult> {
   const definition = getNode(node.type)
   if (!definition) throw new Error(`Unknown node type "${node.type}"`)
@@ -79,7 +82,7 @@ export async function runSingleNode({
     }
   }
 
-  const trigger: AutomationTrigger = lastRun?.trigger ?? { type: "manual", data: {} }
+  const trigger: AutomationTrigger = givenTrigger ?? lastRun?.trigger ?? { type: "manual", data: {} }
   const runId = `single_${Date.now()}`
   const startedAt = new Date().toISOString()
   const base = { node_id: node.id, node_name: node.name, node_type: node.type, input: forLog(value), started_at: startedAt }
