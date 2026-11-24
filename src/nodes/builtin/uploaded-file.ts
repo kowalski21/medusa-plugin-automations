@@ -16,7 +16,7 @@ const refuse = (node: string, message: string): never => {
 }
 
 /** What a run was started with: the files an admin user uploaded to it. A webhook, a schedule or an event carries none. */
-function uploadedFiles(args: NodeExecuteArgs<any>): UploadedFile[] {
+export function uploadedFiles(args: NodeExecuteArgs<any>): UploadedFile[] {
   const data = isObject(args.trigger?.data) ? (args.trigger.data as Record<string, unknown>) : {}
   if (args.trigger?.type !== "manual") return []
   const found = new Map<string, UploadedFile>()
@@ -29,15 +29,14 @@ function uploadedFiles(args: NodeExecuteArgs<any>): UploadedFile[] {
 }
 
 /**
- * The file this node works on: the one named in its `file` setting, or the first the run was started with. Either way it has
- * to be one of the files uploaded to this run, and its details are the ones recorded at upload, so data from a webhook or from
- * an earlier node cannot point it at some other stored file.
+ * The file a node works on: the one it is told to use, or the first the run was started with. Either way it has to be one of the
+ * files uploaded to this run, and its details are the ones recorded at upload, so data from a webhook or from an earlier node
+ * cannot point it at some other stored file.
  */
-export function fileOf(node: string, args: NodeExecuteArgs<any>): UploadedFile {
-  const uploaded = uploadedFiles(args)
-  const wanted = args.parameters.file
+export function pickUploadedFile(node: string, trigger: NodeExecuteArgs<any>["trigger"], wanted: unknown): UploadedFile {
+  const uploaded = uploadedFiles({ trigger } as NodeExecuteArgs<any>)
   if (!uploaded.length) {
-    return refuse(node, args.trigger?.type === "manual"
+    return refuse(node, trigger?.type === "manual"
       ? "no file came with this run. Start it from the editor's Test run with a file, or POST one to /admin/automations/<id>/upload"
       : "a file only comes with a run an admin user starts with an upload")
   }
@@ -47,6 +46,8 @@ export function fileOf(node: string, args: NodeExecuteArgs<any>): UploadedFile {
   if (!match) return refuse(node, "that is not one of the files uploaded to this run")
   return match
 }
+
+export const fileOf = (node: string, args: NodeExecuteArgs<any>): UploadedFile => pickUploadedFile(node, args.trigger, args.parameters.file)
 
 async function readBuffer(node: string, args: NodeExecuteArgs<any>, file: UploadedFile, accepts: (name: string, mime: string) => boolean, what: string) {
   if (!accepts(file.filename, file.mime_type)) refuse(node, `"${file.filename}" is not ${what}`)
@@ -96,7 +97,7 @@ export const uploadedFileNode: NodeDefinition<FileParameters> = {
       max_mb: { type: "number", title: "Largest size (MB)", description: `Refuses a bigger file. Up to ${MAX_UPLOAD_BYTES / 1024 / 1024}.` },
       read_text: { type: "boolean", default: true, "x-show-default": true, title: "Read it as text", description: `Puts the content in text when the file is UTF-8 text of up to ${MAX_TEXT_CHARS.toLocaleString("en")} characters.` },
       keep_file: keepFile,
-      file: { title: "File", description: "Leave empty to use the file this run was started with ($trigger.data.file)." },
+      file: { title: "File", description: "Rarely needed: leave empty to use the first file this run was started with ($trigger.data.file). It must be one of the files uploaded to this run." },
     },
   },
   check: ({ max_mb }) => (typeof max_mb === "number" && (max_mb <= 0 || max_mb > MAX_UPLOAD_BYTES / 1024 / 1024) ? [`parameters.max_mb: use a number from 0 to ${MAX_UPLOAD_BYTES / 1024 / 1024}`] : []),

@@ -1,11 +1,14 @@
 import { GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3"
 import { Upload } from "@aws-sdk/lib-storage"
+import { randomBytes } from "node:crypto"
 import { createReadStream, createWriteStream, promises as fs } from "node:fs"
 import { isAbsolute, posix, relative, resolve } from "node:path"
 import { MedusaError } from "@medusajs/framework/utils"
 import { s3ClientConfig } from "../../s3-connection"
+import { readUpload, removeUpload } from "../../uploads"
 import type { NodeDefinition } from "../registry"
 import { BACKUP_DIRECTORY, createArtifactDirectory } from "./file-artifacts"
+import { pickUploadedFile } from "./uploaded-file"
 import { Readable, Transform } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
@@ -21,6 +24,9 @@ type S3Parameters = {
   bucket?: string
   key?: string
   file_path?: string
+  file?: unknown
+  remove_after_upload?: boolean
+  unique_key?: boolean
   content?: string
   content_encoding?: "utf8" | "base64"
   content_type?: string
@@ -75,6 +81,21 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
         type: "string",
         description: "Path to a temporary artifact from PostgreSQL backup or S3 Download. Leave empty to use the incoming file_path.",
       },
+      file: {
+        "x-operations": ["upload"],
+        title: "Uploaded file",
+        description: "A file an admin user uploaded to this run (up to 10 MB), such as ={{ $json.file }}. Leave empty to use the one coming from an Uploaded File node. The key and content type default to its name and type.",
+      },
+      unique_key: {
+        "x-operations": ["upload"],
+        type: "boolean", default: false, title: "Make the key unique",
+        description: "Adds a random suffix before the extension (report.pdf becomes report-3f9a1c2b.pdf), so files with the same name never overwrite each other. The key in the output is the one used.",
+      },
+      remove_after_upload: {
+        "x-operations": ["upload"],
+        type: "boolean", default: false, title: "Remove it from the File Module",
+        description: "Deletes the uploaded file from the File Module once it is in the bucket.",
+      },
       content: {
         "x-operations": ["upload"],
         type: "string",
@@ -102,7 +123,7 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
     }
     return problems
   },
-  execute: async ({ parameters, input, credentials, signal }) => {
+  execute: async ({ parameters, input, credentials, signal, trigger, container }) => {
     if (!credentials) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "s3_upload: credentials are not available here")
     if (!parameters.credential?.trim()) throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: credential is required")
     if (!parameters.bucket?.trim()) throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: bucket is required")
@@ -118,9 +139,15 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
     }
 
     const hasContent = typeof parameters.content === "string"
-    const filePath = parameters.file_path?.trim() || (typeof incoming.file_path === "string" ? incoming.file_path : "")
-    if (!hasContent && !filePath) {
-      throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: provide content or connect a node that produces a temporary file")
+    // An uploaded file is used when it is named, or when it is all there is: content and a path given here come first, and so does a
+    // temporary file from an earlier node.
+    const incomingFile = isUploadedFileOutput(incoming.file)
+    const wantsUploaded = !hasContent && !parameters.file_path?.trim()
+      && (parameters.file !== undefined && parameters.file !== "" || typeof incoming.file_path !== "string" && incomingFile)
+    const uploaded = wantsUploaded ? pickUploadedFile("s3_upload", trigger, parameters.file ?? (incoming.file as { id: string })) : undefined
+    const filePath = uploaded ? "" : parameters.file_path?.trim() || (typeof incoming.file_path === "string" ? incoming.file_path : "")
+    if (!hasContent && !filePath && !uploaded) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: provide content, an uploaded file, or connect a node that produces a temporary file")
     }
 
     let body: Buffer | ReturnType<typeof createReadStream>
@@ -137,6 +164,9 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
       if (sizeBytes > MAX_INLINE_BYTES) {
         throw new MedusaError(MedusaError.Types.INVALID_DATA, `s3_upload: inline content cannot exceed ${MAX_INLINE_BYTES / 1024 / 1024} MB`)
       }
+    } else if (uploaded) {
+      body = await readUpload(container, uploaded.id)
+      sizeBytes = body.length
     } else {
       if (!isAbsolute(filePath)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: file_path must be an absolute path to a managed temporary artifact")
       const backupRoot = await fs.realpath(BACKUP_DIRECTORY).catch(() => "")
@@ -154,19 +184,24 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
 
     const filename = parameters.key?.trim()
       || (typeof incoming.filename === "string" ? incoming.filename : "")
+      || uploaded?.filename
       || (uploadFilePath ? uploadFilePath.split(/[\\/]/).pop()! : "upload.bin")
     if (!validKey(filename)) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: object key must contain 1 to 1024 UTF-8 bytes")
     }
+    const objectKey = parameters.unique_key ? uniqueKey(filename) : filename
+    if (!validKey(objectKey)) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "s3_upload: object key with its unique suffix is longer than 1024 UTF-8 bytes")
+    }
     const contentType = parameters.content_type?.trim()
-      || (typeof incoming.mime_type === "string" ? incoming.mime_type : "application/octet-stream")
+      || (typeof incoming.mime_type === "string" ? incoming.mime_type : uploaded?.mime_type ?? "application/octet-stream")
     const timeoutMs = Math.min(Math.max(Math.trunc(Number(parameters.timeout_ms)) || DEFAULT_TIMEOUT_MS, 1), MAX_TIMEOUT_MS)
     const client = new S3Client(connection)
     const upload = new Upload({
       client,
       params: {
         Bucket: parameters.bucket.trim(),
-        Key: filename,
+        Key: objectKey,
         Body: body,
         ContentType: contentType,
       },
@@ -189,14 +224,17 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
       if (timeoutFired) throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, `s3_upload: upload exceeded ${Math.ceil(timeoutMs / 1000)} seconds`)
       if (signal?.aborted) throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, "s3_upload: upload was canceled")
       if (uploadFilePath) await fs.rm(resolve(uploadFilePath, ".."), { recursive: true, force: true })
+      // only after the bucket has it: a failed upload keeps the file for another try
+      const removed = Boolean(uploaded && parameters.remove_after_upload) && await removeUpload(container, uploaded!.id).then(() => true, () => false)
       return {
         output: {
           bucket: parameters.bucket.trim(),
-          key: filename,
+          key: objectKey,
           etag: result.ETag ?? null,
           version_id: result.VersionId ?? null,
           size_bytes: sizeBytes,
           region: connection.region,
+          ...(uploaded ? { file: { ...uploaded, kept: !removed } } : {}),
         },
         logs: [`Uploaded ${sizeBytes} bytes to S3-compatible storage`],
       }
@@ -211,6 +249,17 @@ export const s3UploadNode: NodeDefinition<S3Parameters> = {
       client.destroy()
     }
   },
+}
+
+/** What an Uploaded File node hands on as `file`. */
+const isUploadedFileOutput = (value: unknown): value is { id: string; filename: string } =>
+  Boolean(value) && typeof value === "object" && typeof (value as any).id === "string" && typeof (value as any).filename === "string"
+
+/** `in/report.pdf` becomes `in/report-3f9a1c2b.pdf`; a dot in a folder name or at the start of the name is not an extension. */
+export function uniqueKey(key: string, suffix = randomBytes(4).toString("hex")) {
+  const slash = key.lastIndexOf("/")
+  const dot = key.lastIndexOf(".")
+  return dot > slash + 1 && dot < key.length - 1 ? `${key.slice(0, dot)}-${suffix}${key.slice(dot)}` : `${key}-${suffix}`
 }
 
 function validKey(key: string) {
