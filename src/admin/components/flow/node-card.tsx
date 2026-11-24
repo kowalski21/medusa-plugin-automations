@@ -11,6 +11,7 @@ import {
   XCircle,
   Tag,
   BellAlert,
+  Phone,
   ArrowUpRightOnBox,
   ArrowPath,
   ArrowsPointingOut,
@@ -18,6 +19,7 @@ import {
   ChatBubble,
   CheckCircle,
   CircleStack,
+  BellAlert,
   Envelope,
   Funnel,
   Layers3,
@@ -78,7 +80,7 @@ const kindOf = (type: string): Kind => {
   if (type.startsWith("inventory_")) return "data"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
   if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "compression", "extract_from_file", "uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
-  if (["http_request", "emit_event", "run_automation", "send_email", "respond_to_webhook", "file_upload", "convert_to_file", "s3_upload"].includes(type)) return "network"
+  if (["http_request", "emit_event", "run_automation", "send_email", "send_sms", "show_notification", "respond_to_webhook", "file_upload", "convert_to_file", "s3_upload"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"
 }
@@ -137,6 +139,8 @@ const iconFor = (type: string): ReactNode => {
   if (type === "aggregate") return <Layers3 />
   if (type === "split_out") return <ArrowsPointingOut />
   if (type === "send_email") return <Envelope />
+  if (type === "send_sms") return <Phone />
+  if (type === "show_notification") return <BellAlert />
   if (type === "respond_to_webhook") return <ChatBubble />
   if (type === "approval") return <CheckCircle />
   if (type === "http_request") return <GlobeEurope />
@@ -264,6 +268,10 @@ export function describeNode(node: AutomationNode): string | null {
       return p.group_by ? trim(`by ${text(p.group_by)}`, 44) : "the whole list"
     case "split_out":
       return p.field ? trim(text(p.field), 44) : "the input list"
+    case "send_sms":
+      return p.to ? trim(`${text(p.to).replace(/^=/, "")}${p.template ? ` · ${text(p.template)}` : ""}`, 44) : null
+    case "show_notification":
+      return p.to ? trim(`${text(p.to).replace(/^=/, "")}${p.subject ? ` · ${text(p.subject)}` : ""}`, 44) : null
     case "send_email":
       return p.to ? trim(`${text(p.to).replace(/^=/, "")}${p.template ? ` · ${text(p.template)}` : ""}`, 44) : null
     case "respond_to_webhook":

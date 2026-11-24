@@ -3,7 +3,8 @@ import { CredentialDrawer } from "../credential-drawer"
 import { PencilSquare, Plus, XMark } from "@medusajs/icons"
 import { Badge, Button, Input, Popover, Select, Switch, Text, Textarea } from "@medusajs/ui"
 import { createContext, useContext, useState } from "react"
-import { useCredentials, useQueryEntities, useQueryEntityFields, type CredentialType, type JsonSchema } from "../../lib/api"
+import { useCredentials, useNotificationChannels, useQueryEntities, useQueryEntityFields, type CredentialType, type JsonSchema } from "../../lib/api"
+import { channelChoices } from "../../lib/notification-channels"
 import { ExpressionInput } from "./expression-input"
 import { SqlEditor } from "./sql-editor"
 import {
@@ -114,6 +115,37 @@ function JsonField({ value, onChange }: { value: unknown; onChange: Change }) {
 }
 
 /** Selects a saved account, or opens the same editor used on the Credentials page. */
+/** The channels the notification module can send on, named after their providers. */
+function NotificationChannelSelect({ value, onChange, mode, fallback }: {
+  value?: string
+  onChange: (next: string | undefined) => void
+  mode: "send" | "preview"
+  /** What the node uses when nothing is chosen. */
+  fallback?: string
+}) {
+  const { data, isLoading } = useNotificationChannels()
+  const current = value ?? fallback
+  const choices = channelChoices(data?.channels ?? [], mode, current)
+  const nothing = !isLoading && mode === "send" && !(data?.channels ?? []).length
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minWidth: 0 }}>
+      <Select size="small" value={current ?? NONE} onValueChange={(next) => onChange(next === NONE ? undefined : next)}>
+        <Select.Trigger aria-label="Channel"><Select.Value placeholder={isLoading ? "Loading channels…" : "Choose a channel"} /></Select.Trigger>
+        <Select.Content>
+          {choices.map((choice) => (
+            <Select.Item key={choice.value} value={choice.value} disabled={choice.disabled}>{choice.label}</Select.Item>
+          ))}
+        </Select.Content>
+      </Select>
+      {nothing && (
+        <Text size="xsmall" className="text-ui-fg-subtle">
+          No notification provider is set up. Add one under the notification module in medusa-config, or use Show instead of sending.
+        </Text>
+      )}
+    </div>
+  )
+}
+
 function CredentialSelect({ value, onChange, credentialType }: {
   value?: string
   onChange: (next: string | undefined) => void
@@ -285,7 +317,16 @@ export function Field({ schema, definitions, value, onChange, label, required, d
     const fx = scalar ? <FxButton active={false} onClick={() => onChange(toExpression(value))} /> : null
     switch (kind) {
       case "string":
-        control = shape["x-query-entity"] ? (
+        control = shape["x-notification-channel"] ? (
+          <Row fx={fx}>
+            <NotificationChannelSelect
+              value={typeof value === "string" ? value : undefined}
+              onChange={onChange}
+              mode={shape["x-notification-channel"] === "preview" ? "preview" : "send"}
+              fallback={typeof shape.default === "string" ? shape.default : undefined}
+            />
+          </Row>
+        ) : shape["x-query-entity"] ? (
           <Row fx={fx}>
             <QueryEntitySelect value={typeof value === "string" ? value : undefined} onChange={onChange} />
           </Row>

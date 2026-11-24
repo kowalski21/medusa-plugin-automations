@@ -1,6 +1,7 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { EMAIL, recipients, sendNotifications } from "../../notify"
 import { NodeDefinition } from "../registry"
+import { showNotification, textOfHtml } from "./notification-preview"
 
 type SendEmailParameters = {
   to?: string | string[]
@@ -11,6 +12,7 @@ type SendEmailParameters = {
   subject?: string
   html?: string
   text?: string
+  preview_only?: boolean
 }
 
 const isExpression = (value: unknown) => typeof value === "string" && value.startsWith("=")
@@ -23,7 +25,7 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
   type: "send_email",
   label: "Send email",
   description:
-    "Sends an email through Medusa's notification module, with a provider template or with a subject and body written here. Passes its input on, with the notification id added as `notification_id`.",
+    "Sends an email through Medusa's notification module, with a provider template or with a subject and body written here. Passes its input on, with the notification id added as `notification_id`. With Show instead of sending on, it only shows the message.",
   parameters: {
     type: "object",
     required: ["to"],
@@ -35,7 +37,11 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
       html: { type: "string", description: "HTML body, for providers that take it with the message." },
       text: { type: "string", description: "Plain text body." },
       from: { type: "string", description: "Sender address. Defaults to the provider's own." },
-      channel: { type: "string", description: "The notification channel. Defaults to email." },
+      channel: { type: "string", title: "Channel", default: "email", "x-notification-channel": "send", description: "The notification channel, named after the provider that sends on it. Defaults to email." },
+      preview_only: {
+        type: "boolean", default: false, title: "Show instead of sending",
+        description: "Shows the message in the server log and in the run, and sends nothing. For trying an automation before it has real recipients.",
+      },
     },
   },
   check: ({ to, template, subject, html, text }) => {
@@ -52,7 +58,7 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
     }
     return problems
   },
-  execute: async ({ parameters, input, container, run_id, automation }) => {
+  execute: async ({ parameters, input, container, run_id, automation, credentials }) => {
     const to = recipients(parameters.to)
     if (!to.length) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "send_email: to is required")
@@ -66,6 +72,23 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
     }
 
     const channel = parameters.channel || "email"
+    const base = input && typeof input === "object" && !Array.isArray(input) ? (input as object) : { value: input }
+    if (parameters.preview_only === true) {
+      const data = parameters.data === undefined ? input : parameters.data
+      const body = parameters.text || (parameters.html ? textOfHtml(parameters.html) : "")
+      const extra = [
+        parameters.template ? `Template: ${parameters.template}` : "",
+        parameters.template && data !== undefined ? `Data: ${typeof data === "string" ? data : JSON.stringify(data, null, 2)}` : "",
+      ].filter(Boolean).join("\n")
+      const { notification } = showNotification({
+        container, automation, channel, to, subject: parameters.subject, body, extra: extra || undefined,
+        redact: credentials ? credentials.redact : undefined,
+      })
+      return {
+        output: { ...base, notification_id: null, previewed: true, notification },
+        logs: [`shown, not sent, to ${to.join(", ")}${parameters.template ? ` with template ${parameters.template}` : ""}`],
+      }
+    }
     const content =
       parameters.subject || parameters.html || parameters.text
         ? { subject: parameters.subject, html: parameters.html, text: parameters.text }
@@ -81,7 +104,6 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
       label: "send_email",
     })
 
-    const base = input && typeof input === "object" && !Array.isArray(input) ? (input as object) : { value: input }
     return {
       output: { ...base, notification_id: ids[0] ?? null, ...(ids.length > 1 ? { notification_ids: ids } : {}) },
       logs: [`sent to ${to.join(", ")}${parameters.template ? ` with template ${parameters.template}` : ""}`],

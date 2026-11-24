@@ -8,6 +8,7 @@ import type {
   NodeRun,
 } from "../../types"
 import type { TriggerConfig } from "../../triggers"
+import type { NotificationChannel } from "../../notification-channels"
 import { sdk } from "./sdk"
 
 export type Automation = {
@@ -568,6 +569,14 @@ export type CredentialRow = {
   created_at: string
   updated_at: string
 }
+
+/** The channels the notification module can send on, each with its providers. */
+export const useNotificationChannels = () =>
+  useQuery({
+    queryKey: ["automation-notification-channels"],
+    queryFn: () => sdk.client.fetch<{ channels: NotificationChannel[] }>("/admin/automation-notification-channels"),
+    staleTime: 60_000,
+  })
 
 /** The stored credentials. Their secrets are never sent to the admin. */
 export const useCredentials = () =>

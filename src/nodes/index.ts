@@ -39,6 +39,8 @@ import { runAutomationNode } from "./builtin/run-automation"
 import { runWorkflowNode } from "./builtin/run-workflow"
 import { respondToWebhookNode } from "./builtin/respond-to-webhook"
 import { sendEmailNode } from "./builtin/send-email"
+import { sendSmsNode } from "./builtin/send-sms"
+import { showNotificationNode } from "./builtin/show-notification"
 import { setNode } from "./builtin/set"
 import { stopNode } from "./builtin/stop"
 import { switchNode } from "./builtin/switch"
@@ -101,6 +103,8 @@ registerNode(loopNode)
 registerNode(loopEndNode)
 registerNode(mergeNode)
 registerNode(sendEmailNode)
+registerNode(sendSmsNode)
+registerNode(showNotificationNode)
 registerNode(respondToWebhookNode)
 registerNode(approvalNode)
 registerNode(dateTimeNode)
