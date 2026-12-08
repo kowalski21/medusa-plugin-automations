@@ -29,6 +29,7 @@ import { fileNameFor, toCreateBody, toFile } from "../../lib/automation-file"
 import { savedNotes } from "../../lib/notes"
 import { savedLayout, useApprovals, type Automation as FullAutomation } from "../../lib/api"
 import { sdk } from "../../lib/sdk"
+import { withAutomationQueryClient } from "../../components/query-provider"
 
 type LastRun = {
   id: string
@@ -441,4 +442,4 @@ export const config = defineRouteConfig({
   icon: Bolt,
 })
 
-export default AutomationsPage
+export default withAutomationQueryClient(AutomationsPage)

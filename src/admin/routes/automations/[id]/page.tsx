@@ -1,6 +1,7 @@
 import { ChevronLeft } from "@medusajs/icons"
 import { Badge, Button, Container, Heading, Select, StatusBadge, Text, toast, usePrompt } from "@medusajs/ui"
 import { useQueryClient } from "@tanstack/react-query"
+import { withAutomationQueryClient } from "../../../components/query-provider"
 import { ReactFlowProvider } from "@xyflow/react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router-dom"
@@ -30,6 +31,7 @@ import {
   useRetryRun,
   useSaveAutomation,
   useWorkflowCatalog,
+  type Automation,
 } from "../../../lib/api"
 import {
   addConnection,
@@ -65,9 +67,31 @@ const isTyping = (target: EventTarget | null) =>
 const runColor = (status: string) =>
   status === "success" ? "green" : status === "failed" ? "red" : status === "canceled" ? "grey" : "orange"
 
+function draftFor(automation: Automation): { graph: AutomationGraph; positions: Positions; notes: Note[] } {
+  const graph = liftInventorySyncAttachments(structuredClone(automation.graph))
+  const known = new Set(graph.nodes.map((node) => node.id))
+  const saved = savedLayout(automation)
+  const automatic = layoutGraph(graph).positions
+  const positions: Positions = { ...automatic }
+
+  for (const [nodeId, position] of Object.entries(saved)) {
+    if (known.has(nodeId)) positions[nodeId] = position
+  }
+
+  for (const { source, target } of graph.attachments ?? []) {
+    if (saved[source] || !positions[target] || !automatic[target] || !automatic[source]) continue
+    positions[source] = {
+      x: positions[target].x + automatic[source].x - automatic[target].x,
+      y: positions[target].y + automatic[source].y - automatic[target].y,
+    }
+  }
+
+  return { graph, positions, notes: savedNotes(automation) }
+}
+
 const AutomationPage = () => {
   const { id = "" } = useParams()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const automation = useAutomation(id)
   const runs = useAutomationRuns(id)
   const nodeTypes = useNodeTypes()
@@ -139,14 +163,17 @@ const AutomationPage = () => {
   // a version chosen in the history; otherwise the run's own version, else the current one
   const [viewVersion, setViewVersion] = useState<number | null>(null)
   const restore = useRestoreVersion(id)
-
-  const editing = draft !== null
+  const [draftAutomationId, setDraftAutomationId] = useState<string | null>(null)
+  const savedAutomation = automation.data?.automation
+  const currentVersion = savedAutomation?.version
+  const viewingPastVersion = viewVersion !== null && currentVersion !== undefined && viewVersion !== currentVersion
+  const editing = draft !== null && draftAutomationId === savedAutomation?.id && !viewingPastVersion
   // nodes moved since editing began count as unsaved too
   const [moved, setMoved] = useState(false)
-  const savedAutomation = automation.data?.automation
   const triggersChanged = draftTriggers !== null && savedAutomation !== undefined && !sameTriggers(draftTriggers, triggersOf(savedAutomation))
   const unsaved =
-    draft !== null && (moved || triggersChanged || !sameGraph(draft, savedAutomation?.graph ?? draft))
+    draft !== null && draftAutomationId === savedAutomation?.id &&
+    (moved || triggersChanged || !sameGraph(draft, savedAutomation?.graph ?? draft))
 
   // leaving the page, or closing the tab, with unsaved edits asks first
   const blocker = useBlocker(
@@ -179,6 +206,29 @@ const AutomationPage = () => {
   const selectedRef = useRef<string[]>([])
   selectedRef.current = selectedIds
   const pastes = useRef(0)
+
+  const resetDraft = useCallback((source: Automation) => {
+    const next = draftFor(source)
+    setDraft(next.graph)
+    setDraftAutomationId(source.id)
+    setDraftTriggers(triggersOf(source))
+    setDraftPositions(next.positions)
+    setDraftNotes(next.notes)
+    setMoved(false)
+    setProblems(null)
+    setNotice(null)
+    setSelectedId(null)
+    history.clear()
+    pastes.current = 0
+    bumpHistory((n) => n + 1)
+  }, [history, setSelectedId])
+
+  // Open the current graph in the editor immediately; edits stay in a local draft until saved.
+  useEffect(() => {
+    if (savedAutomation && draftAutomationId !== savedAutomation.id) {
+      resetDraft(savedAutomation)
+    }
+  }, [savedAutomation, draftAutomationId, resetDraft])
 
   const checkpoint = useCallback(
     (key?: string) => {
@@ -274,16 +324,15 @@ const AutomationPage = () => {
     pastes.current = 0
     if (cut) deleteSelection(selectedRef.current)
   }
-  const isEditing = draft !== null
   useEffect(() => {
-    if (!isEditing) return
+    if (!editing) return
     const names = ["keydown", "copy", "cut", "paste"] as const
     const listeners = names.map((name) => [name, (event: Event) => keys.current[name](event)] as const)
     for (const [name, listener] of listeners) document.addEventListener(name, listener)
     return () => {
       for (const [name, listener] of listeners) document.removeEventListener(name, listener)
     }
-  }, [isEditing])
+  }, [editing])
 
   const handlers = useMemo<EditHandlers>(
     () => ({
@@ -378,7 +427,6 @@ const AutomationPage = () => {
   // from the list's "in progress" badge (?run=active): the newest run that has not finished
   const wantsActive = searchParams.get("run") === "active"
   const unfinished = runList.find((r) => r.status === "running" || r.status === "waiting")
-  const currentVersion = automation.data?.automation.version
   const defaultRun = wantsActive ? unfinished : runList[0]
   // A historical run should not hide a newer saved graph on initial page load.
   // The user can still select that run explicitly to inspect its version.
@@ -394,15 +442,19 @@ const AutomationPage = () => {
       : runList.find((r) => r.id === choice) ??
         (choice ? undefined : defaultRun)
 
+  useEffect(() => {
+    if (unsaved || viewVersion !== null || !choice || run?.version == null || run.version === currentVersion) return
+    setViewVersion(run.version)
+  }, [choice, run?.id, run?.version, currentVersion, unsaved, viewVersion])
+
   // Retry: continues a failed simple-mode run from the node that failed. Durable runs are rolled
   // back when they fail, so there is nothing to continue from.
   const retry = useRetryRun(id)
   const stop = useCancelRun()
   const confirm = usePrompt()
-  const canStop = !editing && (run?.status === "running" || run?.status === "waiting")
+  const canStop = run?.status === "running" || run?.status === "waiting"
   const runItems = run?.node_runs?.items ?? []
   const canRetry =
-    !editing &&
     run?.status === "failed" &&
     run.execution_mode === "simple" &&
     automation.data?.automation.execution_mode === "simple" &&
@@ -424,9 +476,7 @@ const AutomationPage = () => {
     if (playing && step >= total) setPlay(null)
   }, [playing, step, total])
 
-  const wantedVersion = draft
-    ? undefined
-    : viewVersion ?? (run?.version != null && run.version !== currentVersion ? run.version : undefined)
+  const wantedVersion = viewingPastVersion ? viewVersion : undefined
   const oldVersion = useAutomationVersion(id, wantedVersion !== currentVersion ? wantedVersion : undefined)
   const versions = useAutomationVersions(id, panel === "history")
 
@@ -443,19 +493,9 @@ const AutomationPage = () => {
     [run]
   )
 
-  // coming from "New automation": open straight into edit mode, once the data is in
-  const startRef = useRef<() => void>()
-  const loaded = Boolean(automation.data) && !nodeTypes.isLoading
-  useEffect(() => {
-    if (loaded && searchParams.get("edit")) {
-      startRef.current?.()
-      setSearchParams({}, { replace: true })
-    }
-  }, [loaded, searchParams, setSearchParams])
-
   // the node types say which outputs a node has; drawing before they are known
   // would leave connections without a handle to attach to
-  if (automation.isLoading || nodeTypes.isLoading) {
+  if (automation.isLoading || nodeTypes.isLoading || !draft || draftAutomationId !== id) {
     return <Container><Text className="text-ui-fg-subtle">Loading…</Text></Container>
   }
   if (automation.isError || !automation.data) {
@@ -478,53 +518,12 @@ const AutomationPage = () => {
   const overlayItems = overlayRun?.node_runs?.items ?? []
   const shownItems = replaying ? overlayItems.slice(0, step) : overlayItems
 
-  const startEditing = () => {
-    setPanel(null)
-    setViewVersion(null)
-    const graph = liftInventorySyncAttachments(structuredClone(a.graph))
-    const known = new Set(graph.nodes.map((n) => n.id))
-    const saved = savedLayout(a)
-    const automatic = layoutGraph(graph).positions
-    const placed: Positions = { ...automatic }
-    for (const [nodeId, position] of Object.entries(saved)) {
-      if (known.has(nodeId)) placed[nodeId] = position
-    }
-    setMoved(false)
-    history.clear()
-    pastes.current = 0
-    for (const { source, target } of graph.attachments ?? []) {
-      if (saved[source] || !placed[target] || !automatic[target] || !automatic[source]) continue
-      placed[source] = {
-        x: placed[target].x + automatic[source].x - automatic[target].x,
-        y: placed[target].y + automatic[source].y - automatic[target].y,
-      }
-    }
-    setDraft(graph)
-    setDraftTriggers(triggersOf(a))
-    setDraftPositions(placed)
-    setDraftNotes(savedNotes(a))
-    setProblems(null)
-    setNotice(null)
-    setSelectedId(null)
-  }
-
-  startRef.current = startEditing
-
-  const stopEditing = () => {
-    setMoved(false)
-    history.clear()
-    setDraft(null)
-    setDraftTriggers(null)
-    setDraftNotes([])
-    setProblems(null)
-    setNotice(null)
-    setSelectedId(null)
-  }
-
   const changed = Boolean(draft) && !sameGraph(draft!, a.graph)
-  // Cancel with unsaved edits asks first
-  const cancelEditing = () => {
-    if (!unsaved || window.confirm("Discard your changes?")) stopEditing()
+  const discardChanges = () => {
+    if (unsaved && !window.confirm("Discard your changes?")) return
+    setViewVersion(null)
+    setPanel(null)
+    resetDraft(a)
   }
 
   // Only the mode changes; edits being made in the editor stay as they are.
@@ -560,13 +559,13 @@ const AutomationPage = () => {
     save.mutate(
       { graph: changed ? draft : undefined, triggers: triggersChanged && draftTriggers ? triggersForSave(draftTriggers) : undefined, layout, metadata: { ...(a.metadata ?? {}), notes: draftNotes.map((n) => ({ ...n, x: Math.round(n.x), y: Math.round(n.y) })) } },
       {
-        onSuccess: () => {
+        onSuccess: ({ automation: saved }) => {
           // A selected run may belong to the version before this save. Leave historical
           // run/version views and show the graph that was just saved.
           setChoice(NO_RUN)
           setViewVersion(null)
           setPlay(null)
-          stopEditing()
+          resetDraft(saved)
         },
         onError: (error) => setProblems(splitProblems((error as Error).message, draft)),
       }
@@ -588,8 +587,9 @@ const AutomationPage = () => {
     setSelectedId(added.node.id)
   }
 
-  const shown = draft ? { ...a, graph: draft } : versionGraph ? { ...a, graph: versionGraph } : a
-  const selectedNode = draft?.nodes.find((n) => n.id === selectedId)
+  const shown = editing ? { ...a, graph: draft! } : versionGraph ? { ...a, graph: versionGraph } : a
+  const selectedNode = editing ? draft?.nodes.find((n) => n.id === selectedId) : undefined
+  const showRunOverlay = !unsaved && Boolean(overlayRun)
   // a captured webhook payload stands in for a run until there is one: real values in the suggestions
   const sample = triggerSample(a)
   const sampleRun = sample ? { trigger: { type: a.trigger_type, data: sample.data }, node_runs: { items: [] } } : undefined
@@ -604,24 +604,29 @@ const AutomationPage = () => {
         <StatusBadge color={a.is_active ? "green" : "grey"}>{a.is_active ? "Active" : "Inactive"}</StatusBadge>
         <Badge size="2xsmall">{a.execution_mode} · v{a.version}</Badge>
 
-        {editing ? (
+        {editing && (
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
             <Text size="small" className="text-ui-fg-subtle">{unsaved ? "Unsaved changes" : "No changes"}</Text>
             <Button size="small" variant="secondary" onClick={() => { checkpoint(); setMoved(true); setDraftPositions(layoutGraph(draft!).positions) }}>
               Auto layout
             </Button>
-            <Button size="small" variant="secondary" onClick={cancelEditing} disabled={save.isPending}>Cancel</Button>
-            <Button size="small" onClick={onSave} isLoading={save.isPending}>Save</Button>
+            <Button size="small" variant="secondary" onClick={discardChanges} disabled={!unsaved || save.isPending}>Discard</Button>
+            <Button size="small" onClick={onSave} isLoading={save.isPending} disabled={!unsaved}>Save</Button>
           </div>
-        ) : (
-          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
+        )}
+          <div style={{ marginLeft: "auto", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            {viewingPastVersion && (
+              <Button size="small" variant="secondary" onClick={() => { setViewVersion(null); setChoice(NO_RUN) }}>Back to current</Button>
+            )}
             <div style={{ width: 300 }}>
               <Select
+            disabled={unsaved}
             size="small"
             value={run?.id ?? NO_RUN}
             onValueChange={(value) => {
               setChoice(value)
-              setViewVersion(null)
+              const selectedRun = runList.find((item) => item.id === value)
+              setViewVersion(selectedRun?.version != null && selectedRun.version !== currentVersion ? selectedRun.version : null)
               setSelectedId(null)
             }}
           >
@@ -684,22 +689,24 @@ const AutomationPage = () => {
                 Replay
               </Button>
             )}
-            <Button size="small" variant={panel === "test" ? "primary" : "secondary"} onClick={() => { setPanel((p) => (p === "test" ? null : "test")); setSelectedId(null) }}>
+            <Button size="small" variant={panel === "test" ? "primary" : "secondary"} disabled={unsaved} title={unsaved ? "Save or discard changes before testing." : undefined} onClick={() => { setPanel((p) => (p === "test" ? null : "test")); setSelectedId(null) }}>
               Test run
             </Button>
-            <Button size="small" variant={panel === "history" ? "primary" : "secondary"} onClick={() => { setPanel((p) => (p === "history" ? null : "history")); setSelectedId(null) }}>
+            <Button size="small" variant={panel === "history" ? "primary" : "secondary"} disabled={unsaved} title={unsaved ? "Save or discard changes before viewing history." : undefined} onClick={() => { setPanel((p) => (p === "history" ? null : "history")); setSelectedId(null) }}>
               History
             </Button>
             <Link to={`/automations/runs?automation=${id}`}>
               <Button size="small" variant="secondary">All runs</Button>
             </Link>
-            <TriggerSettings automation={a} />
-            <Button size="small" variant="secondary" isLoading={duplicating} onClick={() => duplicateAutomation(a)}>Duplicate</Button>
+            <TriggerSettings
+              automation={a}
+              disabled={unsaved}
+              onSaved={(saved) => setDraftTriggers(triggersOf(saved))}
+            />
+            <Button size="small" variant="secondary" isLoading={duplicating} disabled={unsaved} onClick={() => duplicateAutomation(a)}>Duplicate</Button>
             <Button size="small" variant="secondary" onClick={() => downloadJson(fileNameFor(a.name), toFile(a, savedLayout(a), savedNotes(a)))}>Export</Button>
-            <Button size="small" variant="secondary" onClick={startEditing}>Edit</Button>
-            <Button size="small" variant="danger" isLoading={deleting} onClick={() => deleteAutomation(a.name)}>Delete</Button>
+            <Button size="small" variant="danger" isLoading={deleting} disabled={unsaved} onClick={() => deleteAutomation(a.name)}>Delete</Button>
           </div>
-        )}
       </div>
 
       {(problems?.general.length || notice) && (
@@ -713,7 +720,7 @@ const AutomationPage = () => {
         </div>
       )}
 
-      {!editing && wantedVersion !== undefined && wantedVersion !== a.version && (
+      {viewingPastVersion && wantedVersion !== undefined && wantedVersion !== a.version && (
         <div className="flex flex-wrap items-center gap-3 px-6 py-2" style={{ background: "var(--bg-subtle, #fafafa)" }}>
           {!versionGraph ? (
             <Text size="small" className="text-ui-fg-subtle">
@@ -735,8 +742,10 @@ const AutomationPage = () => {
                     )
                   ) {
                     restore.mutate(versionGraph, {
-                      onSuccess: () => {
+                      onSuccess: ({ automation: saved }) => {
                         setViewVersion(null)
+                        setChoice(NO_RUN)
+                        resetDraft(saved)
                         toast.success(`Version ${drawnVersion} restored as a new version`)
                       },
                       onError: (error) => toast.error((error as Error).message),
@@ -746,7 +755,7 @@ const AutomationPage = () => {
               >
                 Restore this version
               </Button>
-              <Button size="small" variant="transparent" onClick={() => setViewVersion(null)}>
+              <Button size="small" variant="transparent" onClick={() => { setViewVersion(null); setChoice(NO_RUN) }}>
                 Back to current
               </Button>
             </>
@@ -775,7 +784,7 @@ const AutomationPage = () => {
           <ReactFlowProvider>
             <AutomationCanvas
               automation={shown}
-              nodeRuns={editing ? undefined : overlayRun ? shownItems : undefined}
+              nodeRuns={showRunOverlay ? shownItems : undefined}
               nodeInfo={nodeInfo}
               workflowInfo={workflowInfo}
               selectedIds={selectedIds}
@@ -784,9 +793,9 @@ const AutomationPage = () => {
               positions={editing ? draftPositions : savedLayout(a)}
               errors={problems?.byNode}
               edit={editing ? handlers : undefined}
-              runStatus={editing ? undefined : replaying ? "running" : overlayRun?.status}
-              runId={editing ? undefined : overlayRun?.id}
-              waitingUntil={editing ? undefined : overlayRun?.waiting_until}
+              runStatus={showRunOverlay ? replaying ? "running" : overlayRun?.status : undefined}
+              runId={showRunOverlay ? overlayRun?.id : undefined}
+              waitingUntil={showRunOverlay ? overlayRun?.waiting_until : undefined}
             />
           </ReactFlowProvider>
         </div>
@@ -886,11 +895,11 @@ const AutomationPage = () => {
         </div>
       </div>
 
-      {!editing && run && (
+      {run && (
         <RunLog run={run} selectedId={selectedId} onSelect={setSelectedId} />
       )}
 
-      {!editing && runList.length > 0 && (
+      {runList.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-6 py-3">
           <Text size="xsmall" className="text-ui-fg-subtle">Recent runs</Text>
           {runList.slice(0, 8).map((r) => (
@@ -915,4 +924,4 @@ const AutomationPage = () => {
   )
 }
 
-export default AutomationPage
+export default withAutomationQueryClient(AutomationPage)

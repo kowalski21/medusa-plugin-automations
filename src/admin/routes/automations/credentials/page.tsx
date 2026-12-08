@@ -1,4 +1,5 @@
 import { credentialDefinition } from "../../../../credential-definitions"
+import { withAutomationQueryClient } from "../../../components/query-provider"
 import { CredentialDrawer } from "../../../components/credential-drawer"
 import { ChevronLeft, PencilSquare, Plus, Trash } from "@medusajs/icons"
 import { Badge, Button, Container, Heading, IconButton, Table, Text, toast, usePrompt } from "@medusajs/ui"
@@ -97,4 +98,4 @@ const CredentialsPage = () => {
   )
 }
 
-export default CredentialsPage
+export default withAutomationQueryClient(CredentialsPage)

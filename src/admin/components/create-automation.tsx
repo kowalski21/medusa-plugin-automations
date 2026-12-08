@@ -62,7 +62,7 @@ export function CreateAutomation() {
       setOpen(false)
       reset()
       // the editor opens straight into edit mode
-      navigate(`/automations/${automation.id}?edit=1`)
+      navigate(`/automations/${automation.id}`)
     },
     onError: (error: Error) => toast.error(error.message),
   })

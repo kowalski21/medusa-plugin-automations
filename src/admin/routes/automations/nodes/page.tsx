@@ -4,6 +4,7 @@ import { Badge, Button, Container, FocusModal, Heading, Input, Text } from "@med
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { useNodeTypes, useWorkflowCatalog, type NodeTypeInfo, type WorkflowInfo } from "../../../lib/api"
+import { withAutomationQueryClient } from "../../../components/query-provider"
 
 type GuideEntry = { id: string; label: string; description: string; category: string; kind: "node" | "workflow"; typeInfo?: NodeTypeInfo; workflow?: WorkflowInfo }
 
@@ -128,4 +129,4 @@ const NodesGuidePage = () => {
 }
 
 export const config = defineRouteConfig({ label: "Node guide", icon: BookOpen })
-export default NodesGuidePage
+export default withAutomationQueryClient(NodesGuidePage)

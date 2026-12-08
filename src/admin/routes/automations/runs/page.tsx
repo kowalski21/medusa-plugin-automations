@@ -1,4 +1,5 @@
 import { ChevronLeft, EllipsisHorizontal, XCircle } from "@medusajs/icons"
+import { withAutomationQueryClient } from "../../../components/query-provider"
 import {
   Badge,
   Button,
@@ -398,4 +399,4 @@ const RunsPage = () => {
   )
 }
 
-export default RunsPage
+export default withAutomationQueryClient(RunsPage)

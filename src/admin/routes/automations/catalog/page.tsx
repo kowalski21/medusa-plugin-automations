@@ -1,4 +1,5 @@
 import { ChevronLeft } from "@medusajs/icons"
+import { withAutomationQueryClient } from "../../../components/query-provider"
 import { Badge, Button, Container, Heading, Input, Select, Switch, Table, Text, toast } from "@medusajs/ui"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
@@ -117,4 +118,4 @@ const CatalogPage = () => {
   )
 }
 
-export default CatalogPage
+export default withAutomationQueryClient(CatalogPage)

@@ -10,7 +10,11 @@ import { TriggersEditor, triggersForSave, triggersProblem } from "./triggers-edi
 type Mode = Automation["execution_mode"]
 
 /** Activation and triggers of a saved automation: on/off, and every way it starts. */
-export function TriggerSettings({ automation }: { automation: Automation }) {
+export function TriggerSettings({ automation, disabled = false, onSaved }: {
+  automation: Automation
+  disabled?: boolean
+  onSaved?: (automation: Automation) => void
+}) {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(automation.is_active)
@@ -30,7 +34,7 @@ export function TriggerSettings({ automation }: { automation: Automation }) {
 
   const save = useMutation({
     mutationFn: () =>
-      sdk.client.fetch(`/admin/automations/${automation.id}`, {
+      sdk.client.fetch<{ automation: Automation }>(`/admin/automations/${automation.id}`, {
         method: "POST",
         body: {
           is_active: active,
@@ -40,9 +44,10 @@ export function TriggerSettings({ automation }: { automation: Automation }) {
           triggers: triggersForSave(triggers),
         },
       }),
-    onSuccess: async () => {
+    onSuccess: async ({ automation: saved }) => {
       await client.invalidateQueries({ queryKey: ["automation", automation.id] })
       await client.invalidateQueries({ queryKey: ["automations"] })
+      onSaved?.(saved)
       toast.success("Saved")
       setOpen(false)
     },
@@ -54,7 +59,7 @@ export function TriggerSettings({ automation }: { automation: Automation }) {
   return (
     <Drawer open={open} onOpenChange={reload}>
       <Drawer.Trigger asChild>
-        <Button size="small" variant="secondary">Trigger</Button>
+        <Button size="small" variant="secondary" disabled={disabled} title={disabled ? "Save or discard graph changes before editing triggers." : undefined}>Trigger</Button>
       </Drawer.Trigger>
       <Drawer.Content>
         <Drawer.Header><Drawer.Title>Triggers and activation</Drawer.Title></Drawer.Header>

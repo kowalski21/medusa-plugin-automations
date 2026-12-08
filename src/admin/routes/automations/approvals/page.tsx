@@ -1,4 +1,5 @@
 import { ChevronLeft } from "@medusajs/icons"
+import { withAutomationQueryClient } from "../../../components/query-provider"
 import { Badge, Container, Heading, StatusBadge, Text } from "@medusajs/ui"
 import { Link } from "react-router-dom"
 import { ApprovalForm } from "../../../components/approval-form"
@@ -102,4 +103,4 @@ const ApprovalsPage = () => {
   )
 }
 
-export default ApprovalsPage
+export default withAutomationQueryClient(ApprovalsPage)
