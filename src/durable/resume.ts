@@ -12,7 +12,7 @@ import { seal, unseal } from "./execution-data"
 type WaitingRun = { id: string; wait_step_id?: string | null }
 export type ResumeResult = { output?: unknown; branch?: string; error?: string; displayOutput?: unknown }
 type ResumeCommand = { token: string; stepId: string; output?: unknown; branch: string; skipped?: boolean; error?: string }
-export type WaitCheckpoint = { stepId: string; input: unknown }
+export type WaitCheckpoint = { stepId: string; input: unknown; match?: { field?: string; expected?: unknown } }
 
 /** Old waits without a checkpoint can only continue if their log was lossless. */
 export function checkpointInput(container: MedusaContainer, run: any, waiting: NodeRun): unknown {
@@ -44,14 +44,16 @@ export async function resumeWaitingRun(
     const waiting = items.find((item) => item.status === "waiting")
     if (!waiting) return { value: false }
     const input = checkpointInput(container, current, waiting)
-    const resolved = typeof result === "function" ? result(input) : result
+    const resolved = waiting.node_type === "debounce"
+      ? { branch: current.wait_key ? "latest" : "superseded" } as ResumeResult
+      : typeof result === "function" ? result(input) : result
     const display = typeof result === "function" ? result(waiting.input) : result
     const output = "output" in resolved ? resolved.output : input
     const command: ResumeCommand = { token: randomUUID(), stepId: current.wait_step_id, output, branch: resolved.branch ?? "main", ...(resolved.error ? { error: resolved.error } : {}) }
     return {
       value: true,
       patch: {
-        status: "running", waiting_until: null, reminder_at: null,
+        status: "running", waiting_until: null, wait_key: null, reminder_at: null,
         ...(resolved.error ? { error: resolved.error } : { result_data: seal(container, { output }) }),
         resume_command: seal(container, command), resume_retry_at: new Date(),
         node_runs: { items: items.map((item) => {
@@ -140,4 +142,33 @@ export function timeoutResultFor(waiting: NodeRun, input: unknown = waiting.inpu
   const definition = getNode(waiting.node_type)
   if (definition?.timeoutResult) return definition.timeoutResult(input)
   return {}
+}
+
+/** Only consider waits already parked at receipt. Resuming can itself create more waits. */
+export async function resumeEventWaits(container: MedusaContainer, name: string, data: unknown) {
+  const service = container.resolve<AutomationModuleService>(AUTOMATION_MODULE)
+  const received = new Date()
+  let cursor: string | undefined
+  while (true) {
+    const runs = await service.listAutomationRuns({
+      status: "waiting", wait_key: "event:" + name, waiting_until: { $gt: received },
+      updated_at: { $lte: received }, ...(cursor ? { id: { $gt: cursor } } : {}),
+    }, { take: 100, order: { id: "ASC" } })
+    for (const run of runs) {
+      try {
+        if (!run.wait_checkpoint) continue
+        const { match } = unseal<WaitCheckpoint>(container, run.wait_checkpoint)
+        if (!match) continue
+        if (match.field && (!data || typeof data !== "object" || !Object.hasOwn(data, match.field) ||
+          (data as Record<string, unknown>)[match.field] !== match.expected)) continue
+        await resumeWaitingRun(container, run, input => ({
+          output: { input, event: { name, data } }, branch: "matched", displayOutput: { input, event: { name } },
+        }))
+      } catch (error) {
+        container.resolve(ContainerRegistrationKeys.LOGGER).error(`Event resume for ${run.id} failed: ${(error as Error).message}`)
+      }
+    }
+    if (runs.length < 100) break
+    cursor = runs[runs.length - 1].id
+  }
 }

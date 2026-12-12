@@ -9,7 +9,7 @@ import {
   syncInstanceId,
   unregisterDurableVersion,
 } from "../../src/durable"
-import { registerNode } from "../../src/nodes"
+import { getNode, registerNode } from "../../src/nodes"
 import { AUTOMATION_MODULE } from "../../src/types"
 import { adminHeaders, createAdminUser } from "../helpers/create-admin-user"
 
@@ -137,6 +137,62 @@ medusaIntegrationTestRunner({
       attempts.clear()
       compensated.length = 0
       await createAdminUser(getContainer())
+    })
+
+    describe("state nodes", () => {
+      const graphFor = (type: string, parameters: Record<string, unknown>, outputs: string[]) => ({
+        nodes: [
+          { id: "start", name: "Start", type: "trigger" },
+          { id: "gate", name: "Gate", type, parameters },
+          ...outputs.map(id => ({ id, name: id, type: "no_op" })),
+        ],
+        connections: [
+          { source: "start", target: "gate" },
+          ...outputs.map(output => ({ source: "gate", target: output, output })),
+        ],
+      })
+
+      it("limits concurrent runs and isolates claims by node type", async () => {
+        const automation = await create({ graph: graphFor("run_once", { key: "same" }, ["first", "duplicate"]) })
+        const execute = (type: string, parameters: Record<string, unknown>) => getNode(type)!.execute({
+          container: getContainer(), automation, parameters: { key: "same", ...parameters },
+          trigger: { type: "manual", data: {} }, input: {},
+        })
+        const race = (type: string, parameters: Record<string, unknown>) =>
+          Promise.all(Array.from({ length: 4 }, () => execute(type, parameters)))
+        const claims = await race("run_once", {})
+        expect(claims.filter(c => c.branch === "first")).toHaveLength(1)
+        const attempts = await race("rate_limit", { seconds: 60, limit: 2 })
+        expect(attempts.filter(c => c.branch === "allowed")).toHaveLength(2)
+        const store = (operation: string) => execute("persistent_storage", { operation, value: false })
+        await store("set")
+        expect((await store("get")).output).toMatchObject({ found: true, value: false })
+        await store("delete")
+        expect((await store("get")).output).toMatchObject({ found: false })
+      })
+
+      it.each(["debounce", "wait_for_event"])("routes competing waits for %s", async type => {
+        const event = type === "wait_for_event"
+        const outputs = event ? ["matched", "timeout"] : ["superseded", "latest"]
+        const parameters = event
+          ? { seconds: 600, event: "test.received", field: "id", expected: "={{ $json.id }}" }
+          : { seconds: 600, key: "same" }
+        const { id } = await create({ graph: graphFor(type, parameters, outputs) })
+        const first = await run(id, { id: 1 })
+        await waitForStatus(id, first.id, "waiting")
+        const second = await run(id, { id: 2 })
+        await waitForStatus(id, second.id, "waiting")
+        if (event) {
+          await getContainer().resolve(Modules.EVENT_BUS).emit({ name: "test.received", data: { id: 1 } })
+          await waitForStatus(id, first.id, "success")
+          expect((await getRun(id, second.id)).status).toBe("waiting")
+        }
+        await resumeDueWaits(getContainer(), new Date(Date.now() + 700_000))
+        for (const [index, entry] of [first, second].entries()) {
+          const result = await waitForStatus(id, entry.id, "success")
+          expect(result.node_runs.items.at(-1).node_id).toBe(outputs[index])
+        }
+      })
     })
 
     describe("durable automations", () => {

@@ -1,5 +1,4 @@
 import "../index"
-import { writeFileSync } from "node:fs"
 import { PassThrough } from "node:stream"
 import { getNode } from "../registry"
 import { readXlsx } from "../builtin/xlsx-reader"
@@ -72,7 +71,6 @@ describe("convert_to_file as JSON, text and Excel", () => {
     const { output, container } = await run({ format: "xlsx", items: orders, sheet_name: "Orders", filename: "orders" })
     expect(output.file).toMatchObject({ filename: "orders.xlsx", mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
     const buffer = container.stored.get("file_1")!.buffer
-    writeFileSync("/private/tmp/claude-501/-Users-kowalski-Code-labs-medusa-labs/e8eca7e8-70d2-47d9-bba2-033e1c323885/scratchpad/orders.xlsx", buffer)
     const book = await readXlsx(buffer)
     expect(book.sheet).toBe("Orders")
     expect(book.rows[0]).toEqual(["id", "total", "note", "paid", "extra"])

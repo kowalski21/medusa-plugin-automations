@@ -5,6 +5,7 @@ import { showNotification, textOfHtml } from "./notification-preview"
 
 type SendEmailParameters = {
   to?: string | string[]
+  idempotency_key?: string
   template?: string
   data?: unknown
   channel?: string
@@ -31,6 +32,7 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
     required: ["to"],
     properties: {
       to: { description: "The address to send to, or a list of addresses." },
+      idempotency_key: { type: "string", description: "Send once per automation and recipient for this key. Use a new key for each distinct message." },
       template: { type: "string", description: "The template id the notification provider knows." },
       data: { description: "The data the template is filled with. Defaults to the data this node received." },
       subject: { type: "string", description: "Subject, for providers that take it with the message." },
@@ -100,6 +102,7 @@ export const sendEmailNode: NodeDefinition<SendEmailParameters> = {
       data: parameters.data === undefined ? input : parameters.data,
       from: parameters.from,
       content,
+      deliveryKey: parameters.idempotency_key ? [automation.id, parameters.idempotency_key] : undefined,
       resource_id: run_id ?? automation.id,
       label: "send_email",
     })

@@ -1,5 +1,6 @@
 import {
   updateCustomersWorkflow,
+  updateInventoryItemsWorkflow,
   updateOrderWorkflow,
   updateProductsWorkflow,
 } from "@medusajs/core-flows"
@@ -9,7 +10,7 @@ import { NodeDefinition } from "../registry"
 
 type MetadataParameters = {
   operation?: "get" | "set"
-  entity?: "customer" | "order" | "product"
+  entity?: "customer" | "order" | "product" | "inventory_item"
   id?: string
   /** For `set`: keys to write. A key set to null is removed. */
   values?: Record<string, unknown>
@@ -17,7 +18,7 @@ type MetadataParameters = {
 
 type Meta = Record<string, unknown>
 
-const ENTITIES = ["customer", "order", "product"] as const
+const ENTITIES = ["customer", "order", "product", "inventory_item"] as const
 
 const isObject = (value: unknown): value is Meta =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -53,6 +54,8 @@ async function writeMetadata(
     await updateCustomersWorkflow(container).run({ input: { selector: { id }, update: { metadata } } })
   } else if (entity === "product") {
     await updateProductsWorkflow(container).run({ input: { selector: { id }, update: { metadata } } })
+  } else if (entity === "inventory_item") {
+    await updateInventoryItemsWorkflow(container).run({ input: { updates: [{ id, metadata }] } })
   } else {
     await updateOrderWorkflow(container).run({ input: { id, user_id: "automation", metadata } as any })
   }
@@ -62,7 +65,7 @@ export const metadataNode: NodeDefinition<MetadataParameters> = {
   type: "metadata",
   label: "Get / set metadata",
   description:
-    "Reads or changes the metadata of a customer, order or product. Set merges the keys you give into what is there; a key set to null (or empty text) is removed.",
+    "Reads or changes the metadata of a customer, order, product or inventory item. Set merges the keys you give into what is there; a key set to null (or empty text) is removed.",
   parameters: {
     type: "object",
     required: ["operation", "entity", "id"],

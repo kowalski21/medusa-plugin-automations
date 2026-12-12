@@ -175,6 +175,10 @@ const AutomationPage = () => {
     draft !== null && draftAutomationId === savedAutomation?.id &&
     (moved || triggersChanged || !sameGraph(draft, savedAutomation?.graph ?? draft))
 
+  useEffect(() => {
+    if (unsaved) setPanel(null)
+  }, [unsaved])
+
   // leaving the page, or closing the tab, with unsaved edits asks first
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) => unsaved && currentLocation.pathname !== nextLocation.pathname
@@ -788,7 +792,10 @@ const AutomationPage = () => {
               nodeInfo={nodeInfo}
               workflowInfo={workflowInfo}
               selectedIds={selectedIds}
-              onSelectIds={setSelectedIds}
+              onSelectIds={(ids) => {
+                setSelectedIds(ids)
+                if (ids.length > 0) setPanel(null)
+              }}
               notes={editing ? draftNotes : savedNotes(a)}
               positions={editing ? draftPositions : savedLayout(a)}
               errors={problems?.byNode}
@@ -800,7 +807,29 @@ const AutomationPage = () => {
           </ReactFlowProvider>
         </div>
         <div style={{ width: 360, flex: "none", overflowY: "auto", padding: 20, borderLeft: "1px solid var(--border-base, #e4e4e7)" }}>
-          {editing ? (
+          {!unsaved && panel === "test" ? (
+            <TestRunPanel
+              automation={a}
+              lastRun={runList[0]}
+              sample={sample?.data}
+              onStarted={(started) => {
+                setChoice(started.id)
+                setSelectedId(null)
+                setPlay(started.id)
+              }}
+            />
+          ) : !unsaved && panel === "history" ? (
+            <VersionPanel
+              versions={versions.data?.versions ?? []}
+              current={a.version}
+              shown={drawnVersion}
+              loading={versions.isLoading}
+              onShow={(version) => {
+                setViewVersion(version)
+                setSelectedId(null)
+              }}
+            />
+          ) : editing ? (
             selectedNode ? (
               <NodeEditor
                 key={selectedNode.id}
@@ -866,28 +895,6 @@ const AutomationPage = () => {
               workflowInfo={workflowInfo}
               waitingUntil={overlayRun?.status === "waiting" ? overlayRun.waiting_until : null}
               runId={overlayRun?.id}
-            />
-          ) : panel === "history" ? (
-            <VersionPanel
-              versions={versions.data?.versions ?? []}
-              current={a.version}
-              shown={drawnVersion}
-              loading={versions.isLoading}
-              onShow={(version) => {
-                setViewVersion(version)
-                setSelectedId(null)
-              }}
-            />
-          ) : panel === "test" ? (
-            <TestRunPanel
-              automation={a}
-              lastRun={runList[0]}
-              sample={sample?.data}
-              onStarted={(started) => {
-                setChoice(started.id)
-                setSelectedId(null)
-                setPlay(started.id)
-              }}
             />
           ) : (
             <RunSummary automation={shown} run={overlayRun ?? run} switching={switching} onSwitchMode={switchMode} />

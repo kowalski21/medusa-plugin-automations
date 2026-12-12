@@ -16,6 +16,7 @@ export type NotifyArgs = {
   data?: unknown
   from?: string
   content?: { subject?: string; html?: string; text?: string }
+  deliveryKey?: [string, string]
   resource_id: string
   /** Names the node in error messages, such as `send_email`. */
   label: string
@@ -47,6 +48,15 @@ export async function sendNotifications(container: MedusaContainer, args: Notify
     resource_type: "automation_run",
   }))
 
+  if (args.deliveryKey) {
+    const ids: string[] = []
+    for (const message of payload) {
+      const key = JSON.stringify([...args.deliveryKey, channel, message.to])
+      ids.push(await sendOnce(notifications, message, key))
+    }
+    return ids
+  }
+
   let created: any
   try {
     created = await notifications.createNotifications(payload)
@@ -60,4 +70,38 @@ export async function sendNotifications(container: MedusaContainer, args: Notify
     )
   }
   return (Array.isArray(created) ? created : [created]).map((n: any) => n?.id).filter(Boolean)
+}
+
+// Medusa inserts the unique key before calling the provider. Only a confirmed
+// failure permits a fresh attempt, shared by all workers retrying that failure.
+async function sendOnce(notifications: any, message: object, key: string): Promise<string> {
+  let attempt = key
+  const lookup = async () => {
+    const [row] = await notifications.listNotifications({ idempotency_key: attempt })
+    return row
+  }
+  let existing = await lookup()
+  while (existing?.status === "failure") {
+    attempt = JSON.stringify([key, existing.id])
+    existing = await lookup()
+  }
+  if (!existing) {
+    try {
+      const [created] = await notifications.createNotifications([{ ...message, idempotency_key: attempt }])
+      if (created?.status === "success") return created.id
+    } catch (error) {
+      // A concurrent insert can win the unique key between lookup and creation.
+      existing = await lookup()
+      if (!existing || existing.status === "failure") throw error
+    }
+    existing ??= await lookup()
+  }
+  // Another worker may still be waiting on the provider after committing
+  // its insert. Share its result without ever resending a pending message.
+  for (let delay = 50; existing?.status === "pending" && delay <= 800; delay *= 2) {
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    existing = await lookup()
+  }
+  if (existing?.status === "success") return existing.id
+  throw new Error("send_email: delivery is unconfirmed. Check the notification before retrying.")
 }

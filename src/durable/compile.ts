@@ -1,3 +1,4 @@
+import { stateId } from "../nodes/builtin/state"
 import { attachmentRunner } from "../runner/attachments"
 import {
   StepResponse,
@@ -147,8 +148,14 @@ async function recordNodeRun(
   entry: NodeRun,
   patch: Record<string, unknown> = {}
 ) {
-  return service.mutateRun(runId, (run) => {
+  return service.mutateRun(runId, async (run, context) => {
     if (["canceled", "failed", "success"].includes(run.status)) return { value: false }
+    if (entry.node_type === "debounce" && patch.wait_key) {
+      const db = context.transactionManager
+      await db.execute("select pg_advisory_xact_lock(hashtextextended(?, 0))", [patch.wait_key])
+      await db.execute(`update automation_run set wait_key = null where wait_key = ?
+        and status = 'waiting' and waiting_until > clock_timestamp() and id <> ?`, [patch.wait_key, runId])
+    }
     const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
     const index = items.findIndex((item) => item.node_id === entry.node_id)
     if (index === -1) items.push(entry)
@@ -303,12 +310,16 @@ function buildNodeStep(
 
         if (definition.suspend) {
           const { resume_at, pending } = await definition.suspend(args)
+          const event = node.type === "wait_for_event"
+          const waitKey = event ? "event:" + parameters.event
+            : node.type === "debounce" ? stateId(automation.id, node.type, parameters.key as string) : null
           const parked = await recordNodeRun(
             service,
             run.run_id,
             session.redact({ ...base, status: "waiting", finished_at: startedAt, ...(pending ? { pending } : {}) }),
             { status: "waiting", waiting_until: resume_at, wait_step_id: stepName,
-              wait_checkpoint: seal(container, { stepId: stepName, input }),
+              wait_key: waitKey,
+              wait_checkpoint: seal(container, { stepId: stepName, input, ...(event ? { match: parameters } : {}) }),
               redaction_data: seal(container, { values: session.checkpointSecrets() }),
               reminder_at: pending?.remind_at ? new Date(pending.remind_at) : null }
           )

@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import AutomationModuleService from "../modules/automation/service"
 import { AUTOMATION_MODULE } from "../types"
 import { startAutomationRun } from "../durable"
+import { resumeEventWaits } from "../durable/resume"
 import { eventFilterVerdict } from "../triggers-runtime"
 
 /**
@@ -14,6 +15,7 @@ export default async function automationEventTrigger({
   container,
 }: SubscriberArgs<unknown>) {
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
+  await resumeEventWaits(container, event.name, event.data)
   const entries = await service.listEventTriggers(event.name)
 
   if (!entries.length) {

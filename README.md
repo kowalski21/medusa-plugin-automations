@@ -30,7 +30,9 @@ ask a person to approve. Settings can use n8n-style expressions, such as
 | Upload a stock CSV or Excel file and apply it | Uploaded CSV or Excel, Inventory Sync |
 | Yesterday's orders to finance every morning | Order Export, CSV Format, SFTP Destination |
 | AI second opinion on high-value orders, with approval before any action | AI Agent, Query Data Tool, Human approval, Apply Agent Actions |
-| Low-stock alert for purchasing | Query data, Filter, Send email |
+| Low-stock and out-of-stock alerts for purchasing, every morning, each list to its own address | Query data, Filter, Send email |
+| Low-stock alert the moment stock drops, once per drop, rearmed when it recovers | Event trigger, Query data, Get / set metadata (inventory item), Send email |
+| Ask for a review a week after delivery, once per customer, skipping canceled and returned orders | Event trigger, Wait, Query data, Get / set metadata, Send email |
 | Welcome a customer to VIP when they pass a spend threshold | Event trigger, Find Customers, Find Orders, Get / set metadata, Send email |
 | Save uploaded files to S3 with a unique name | Uploaded Files, Loop, S3 storage |
 | Preview an order message or text before it goes out | Show notification, Send email or Send SMS with Show instead of sending |
@@ -603,12 +605,12 @@ to get arrays of cells, or set a custom delimiter. CSV extraction is capped at
   any other, so a file that uses a node this install does not have is refused with the reason.
 - **Templates** (on the list) are ready-made files made of built-in nodes only, created inactive, each with a note
   on the canvas that says what to change. They live in `src/admin/lib/templates.ts`.
-  Besides the small starters there are ten **showcase automations** (`src/admin/lib/showcase-templates.ts`), each a
+  Besides the small starters there are twelve **showcase automations** (`src/admin/lib/showcase-templates.ts`), each a
   real-world use of the cluster nodes: a nightly supplier price feed and a 15-minute warehouse stock feed (SFTP into
   Price Sync and Inventory Sync, with guard rails), supplier products reviewed by a person before they are created,
   a daily finance export to SFTP and S3, a marketplace product feed, a VIP tier on lifetime spend, a post-purchase
-  follow-up, an AI second opinion on high-value orders with a person in charge, an AI morning digest, and a low-stock
-  alert. Credentials, addresses and thresholds in them are placeholders that the note on each canvas lists.
+  follow-up, a review request timed from delivery, an AI second opinion on high-value orders with a person in charge, an AI
+  morning digest, a daily low-stock and out-of-stock alert, and a once-per-drop low-stock alert. Credentials, addresses and thresholds in them are placeholders that the note on each canvas lists.
 
 ## Install
 
@@ -840,9 +842,26 @@ retries this node starts the other automation again.
 
 ## Built-in nodes
 
+Keys are shared across runs and versions of one automation, separately for each node type.
+Use a prefix when two nodes need independent keys, for example `=invoice:{{ $json.id }}`.
+Claims and storage writes persist even if a later step fails. Keep external actions idempotent.
+Durations are whole seconds from 1 through 7,776,000 (90 days). Omit the optional
+TTL for permanent state. Expired entries become unavailable immediately and are cleared daily.
+
+Debounce and Wait for Event require durable mode. Timed branches resume on the next
+wait sweep. Events match only while the run is parked and before its deadline.
+A single event can resume several waiting runs. Use the field and expected value
+together to correlate by order or customer. A match uses exact equality on one
+top-level field. The downstream node can read `$json.event.data` and `$json.input`.
+
 | Type | Parameters | Output |
 |---|---|---|
 | `trigger` | none | the trigger data |
+| `run_once` | `key`, optional `ttl_seconds` | Input on `first` or `duplicate` |
+| `rate_limit` | `key`, `limit` (1–10,000), `seconds` | Input on `allowed` or `limited`. A fixed window starts with the first accepted run |
+| `persistent_storage` | `key`, `operation` (get, set, delete), `value` for set, optional `ttl_seconds` | Encrypted JSON storage. Returns `{ input, found, value }` with the previous value on delete |
+| `debounce` | `key`, `seconds` | Input on `latest` after a quiet period. Earlier runs follow `superseded` at their deadlines |
+| `wait_for_event` | `event`, `seconds`, optional `field` and `expected` | `{ input, event }` on `matched`, original input on `timeout` |
 | `set` | `values`, `keep_input` | `values`, optionally merged over the input |
 | `if` | `condition` | the input, on output `true` or `false` |
 | `http_request` | `url`, `method`, `headers`, `query`, `body`, `timeout_ms`, `fail_on_error_status` | `{ status, headers, body }` |

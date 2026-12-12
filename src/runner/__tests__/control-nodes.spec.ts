@@ -240,6 +240,13 @@ describe("metadata node", () => {
     expect(validateGraph(meta({ operation: "get", entity: "customer" }))[0]).toContain("id: is required")
   })
 
+  it("covers inventory items, for flags such as \"already reported low\"", async () => {
+    expect(validateGraph(meta({ operation: "set", entity: "inventory_item", id: "iitem_1", values: { low_stock_alerted_at: null } }))).toEqual([])
+    const container = { resolve: () => ({ graph: async () => ({ data: [{ id: "iitem_1", metadata: { low_stock_alerted_at: "2026-11-25" } }] }) }) }
+    const result = await run(meta({ operation: "get", entity: "inventory_item", id: "iitem_1" }), {}, container)
+    expect(result.node_runs[1].output).toEqual({ id: "iitem_1", entity: "inventory_item", metadata: { low_stock_alerted_at: "2026-11-25" } })
+  })
+
   it("reads metadata with Query", async () => {
     const container = { resolve: () => ({ graph: async () => ({ data: [{ id: "c1", metadata: { tier: "gold" } }] }) }) }
     const result = await run(meta({ operation: "get", entity: "customer", id: "c1" }), {}, container)

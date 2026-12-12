@@ -45,6 +45,7 @@ import { setNode } from "./builtin/set"
 import { stopNode } from "./builtin/stop"
 import { switchNode } from "./builtin/switch"
 import { triggerNode } from "./builtin/trigger"
+import { runOnce, rateLimit, persistentStorage, debounce, waitForEvent } from "./builtin/state"
 import { waitNode } from "./builtin/wait"
 import { registerNode } from "./registry"
 
@@ -55,6 +56,11 @@ registerNode(ifNode)
 registerNode(httpRequestNode)
 registerNode(runWorkflowNode)
 registerNode(waitNode)
+registerNode(runOnce)
+registerNode(rateLimit)
+registerNode(persistentStorage)
+registerNode(debounce)
+registerNode(waitForEvent)
 registerNode(logNode)
 registerNode(switchNode)
 registerNode(stopNode)

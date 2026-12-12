@@ -40,3 +40,39 @@ describe("send_email", () => {
     expect(sendEmailNode.check!({ to: "={{ $json.email }}", template: "t" } as any)).toEqual([])
   })
 })
+
+it("shares a notification across concurrent runs and retries only confirmed failures", async () => {
+  const rows = new Map<string, { id: string; status: string }>()
+  const notifications = {
+    listNotifications: async ({ idempotency_key }: { idempotency_key: string }) =>
+      rows.has(idempotency_key) ? [rows.get(idempotency_key)] : [],
+    createNotifications: async ([message]: { idempotency_key: string }[]) => {
+      if (rows.has(message.idempotency_key)) throw new Error("unique key")
+      const row = { id: String(rows.size + 1), status: "success" }
+      rows.set(message.idempotency_key, row)
+      return [row]
+    },
+  }
+  const send = () => run({ to: "a@x.com", text: "Hi", idempotency_key: "order_1" }, {}, { resolve: () => notifications })
+  const results = await Promise.all([send(), send()])
+  for (const result of results) expect(result.output).toMatchObject({ notification_id: "1" })
+  const [first] = rows.values()
+  first.status = "pending"
+  await expect(send()).rejects.toThrow(/unconfirmed/)
+  expect(rows.size).toBe(1)
+  first.status = "failure"
+  await Promise.all([send(), send()])
+  expect((await send()).output).toMatchObject({ notification_id: "2" })
+  expect(rows.size).toBe(2)
+})
+
+it("waits for a concurrent provider call to finish after a unique key conflict", async () => {
+  const states = [[], [{ status: "pending" }], [{ status: "success", id: "winner" }]]
+  const notifications = {
+    listNotifications: async () => states.shift(),
+    createNotifications: jest.fn(async () => { throw new Error("unique key") }),
+  }
+  const result = await run({ to: "a@x.com", text: "Hi", idempotency_key: "order_2" }, {}, { resolve: () => notifications })
+  expect(result.output).toMatchObject({ notification_id: "winner" })
+  expect(notifications.createNotifications).toHaveBeenCalledTimes(1)
+})

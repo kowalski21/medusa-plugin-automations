@@ -14,19 +14,19 @@ const nodeOf = (id: string, nodeId: string) => fileOf(id).graph.nodes.find((node
 const param = (id: string, nodeId: string, name: string) => (nodeOf(id, nodeId).parameters as Record<string, unknown>)[name]
 
 /** Evaluates a parameter of a showcase node the way the runner does, with what that node would have received. */
-function evaluate(id: string, nodeId: string, name: string, input: unknown, outputsByName: Record<string, unknown> = {}) {
+function evaluate(id: string, nodeId: string, name: string, input: unknown, outputsByName: Record<string, unknown> = {}, triggerData: unknown = {}) {
   const file = fileOf(id)
   const context = buildExpressionContext({
-    trigger: { type: file.trigger_type, data: {} } as any, automation: { id: "a", name: file.name, variables: file.variables ?? {} },
+    trigger: { type: file.trigger_type, data: triggerData } as any, automation: { id: "a", name: file.name, variables: file.variables ?? {} },
     runId: "run_1", now: new Date("2026-11-23T08:00:00.000Z"), input, outputsByName,
   })
   return evaluateExpression(param(id, nodeId, name) as string, context)
 }
 
 describe("showcase automations", () => {
-  it("are ten, in the list of templates, with their own ids", () => {
-    expect(SHOWCASE).toHaveLength(10)
-    expect(TEMPLATES.slice(-10).map((t) => t.id)).toEqual(SHOWCASE.map((t) => t.id))
+  it("are twelve, in the list of templates, with their own ids", () => {
+    expect(SHOWCASE).toHaveLength(12)
+    expect(TEMPLATES.slice(-12).map((t) => t.id)).toEqual(SHOWCASE.map((t) => t.id))
     expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length)
   })
 
@@ -105,6 +105,153 @@ describe("showcase automations", () => {
       expect(evaluate("post-purchase-follow-up", "email", "subject", { order: { display_id: 1042 } })).toBe("How is your order #1042?")
     })
 
+    describe("review request after delivery", () => {
+      const id = "review-request-after-delivery"
+      const order = (extra: object = {}) => ({ id: "order_1", status: "pending", email: "a@b.co", customer_id: "cus_1", metadata: {}, items: [{ title: "Watch" }, { title: "Strap" }], returns: [], customer: { metadata: {} }, ...extra })
+      const found = (o: object, cutoff = "2026-08-25T08:00:00.000Z", fulfillmentId = "ful_1") => ({ data: [{ id: fulfillmentId, order: o }], count: 1, cutoff })
+
+      it("starts from a delivered fulfillment, unless the staff chose no notification", () => {
+        expect(fileOf(id).trigger_event).toBe("delivery.created")
+        expect(evaluate(id, "has_id", "condition", { id: "ful_1" })).toBe(true)
+        expect(evaluate(id, "has_id", "condition", { id: "ful_1", no_notification: false })).toBe(true)
+        expect(evaluate(id, "has_id", "condition", { id: "ful_1", no_notification: true })).toBe(false)
+        expect(evaluate(id, "has_id", "condition", {})).toBe(false)
+        expect(evaluate(id, "has_id", "condition", { id: "" })).toBe(false)
+      })
+
+      it("waits the variable number of days, and the cutoff is that many days before now", () => {
+        expect(evaluate(id, "wait", "seconds", { id: "ful_1" })).toBe(7 * 86400)
+        const amount = evaluate(id, "cutoff", "amount", {}) as number
+        expect(amount).toBe(90)
+        const result = getNode("date_time")!.execute({ parameters: { ...(nodeOf(id, "cutoff").parameters as object), amount, value: "2026-11-25T08:00:00.000Z" }, input: { data: [] }, container: {} as any, trigger: { type: "event", data: {} }, automation: { id: "a", name: "A" } } as any) as any
+        expect(result.output.cutoff).toBe("2026-08-27T08:00:00.000Z")
+        expect(result.output.data).toEqual([])
+      })
+
+      it("never acts on a lookup that did not return exactly the delivered fulfillment", () => {
+        const trigger = { id: "ful_1" }
+        const one = (input: unknown) => evaluate(id, "one", "condition", input, {}, trigger)
+        expect(one(found(order()))).toBe(true)
+        expect(one({ data: [], count: 0 })).toBe(false)
+        expect(one(found(order(), undefined, "ful_OTHER"))).toBe(false) // a dropped filter would return someone else's
+        expect(one({ data: [{ id: "ful_1", order: order() }, { id: "ful_2", order: order() }], count: 2 })).toBe(false)
+        expect(one({ data: [{ id: "ful_1", order: null }], count: 1 })).toBe(false)
+      })
+
+      it("skips canceled orders, orders without an email, and orders with a return", () => {
+        const good = (o: object) => evaluate(id, "good", "condition", found(o))
+        expect(good(order())).toBe(true)
+        expect(good(order({ status: "canceled" }))).toBe(false)
+        expect(good(order({ email: null }))).toBe(false)
+        expect(good(order({ returns: [{ id: "ret_1" }] }))).toBe(false)
+        expect(good(order({ returns: undefined }))).toBe(true)
+      })
+
+      it("asks once per order, and a customer again only after the cutoff", () => {
+        const fresh = (o: object) => evaluate(id, "fresh", "condition", found(o))
+        expect(fresh(order())).toBe(true)
+        expect(fresh(order({ customer: undefined, customer_id: null }))).toBe(true) // a guest
+        expect(fresh(order({ metadata: { review_asked_at: "2026-11-20T00:00:00.000Z" } }))).toBe(false)
+        expect(fresh(order({ customer: { metadata: { review_asked_at: "2026-11-01T00:00:00.000Z" } } }))).toBe(false) // asked 24 days ago
+        expect(fresh(order({ customer: { metadata: { review_asked_at: "2026-08-01T00:00:00.000Z" } } }))).toBe(true) // asked before the cutoff
+      })
+
+      it("writes the email with the products and the review link, and remembers who was asked", () => {
+        const input = found(order())
+        expect(evaluate(id, "email", "to", input)).toBe("a@b.co")
+        expect(evaluate(id, "email", "idempotency_key", input)).toBe("review:order_1")
+        expect(evaluate(id, "email", "subject", input)).toBe("How was your order from Our store?")
+        const text = String(evaluate(id, "email", "text", input))
+        expect(text).toContain("Watch, Strap")
+        expect(text).toContain("https://example.com/reviews/replace-me")
+        const earlier = { "Find the delivered order": found(order()) }
+        expect(evaluate(id, "tag_order", "id", {}, earlier)).toBe("order_1")
+        expect(evaluate(id, "has_customer", "condition", {}, earlier)).toBe(true)
+        expect(evaluate(id, "has_customer", "condition", {}, { "Find the delivered order": found(order({ customer_id: null })) })).toBe(false)
+        expect(evaluate(id, "tag_customer", "id", {}, earlier)).toBe("cus_1")
+        const stamped = evaluateExpression((param(id, "tag_customer", "values") as Record<string, string>).review_asked_at, buildExpressionContext({
+          trigger: { type: "event", data: {} } as any, automation: { id: "a", name: "A", variables: {} }, runId: "r", now: new Date("2026-11-25T08:00:00.000Z"), input: {}, outputsByName: earlier,
+        }))
+        expect(stamped).toBe("2026-11-25T08:00:00.000Z")
+      })
+    })
+
+    describe("low-stock alert, once per drop", () => {
+      const id = "low-stock-alert-once"
+      const levels = (...pairs: [number, number][]) => pairs.map(([stocked_quantity, reserved_quantity]) => ({ stocked_quantity, reserved_quantity }))
+      const itemFound = (lv: [number, number][], metadata: object = {}) => ({ data: [{ id: "iitem_1", sku: "SKU-1", title: "Shirt", metadata, location_levels: levels(...lv) }], count: 1 })
+      const stockOf = (input: object) => {
+        const values = param(id, "stock", "values") as Record<string, string>
+        const context = buildExpressionContext({ trigger: { type: "event", data: {} } as any, automation: { id: "a", name: "A", variables: fileOf(id).variables }, runId: "r", now: new Date(), input, outputsByName: {} })
+        return { ...input, available: evaluateExpression(values.available, context), reported: evaluateExpression(values.reported, context) } as any
+      }
+
+      it("is event-driven, and keeps the input of the set node", () => {
+        expect(fileOf(id).trigger_event).toBe("inventory-level.updated")
+        expect(fileOf(id).execution_mode).toBe("simple")
+        expect(param(id, "stock", "keep_input")).toBe(true)
+      })
+
+      it("never acts on a lookup that did not return exactly the changed level and its item", () => {
+        expect(evaluate(id, "has_id", "condition", { id: "ilev_1" })).toBe(true)
+        expect(evaluate(id, "has_id", "condition", {})).toBe(false)
+        const ok = (input: unknown) => evaluate(id, "level_ok", "condition", input, {}, { id: "ilev_1" })
+        expect(ok({ data: [{ id: "ilev_1", inventory_item_id: "iitem_1" }] })).toBe(true)
+        expect(ok({ data: [{ id: "ilev_OTHER", inventory_item_id: "iitem_1" }] })).toBe(false) // a dropped filter returns someone else's
+        expect(ok({ data: [{ id: "ilev_1", inventory_item_id: "" }] })).toBe(false)           // would drop the next filter
+        expect(ok({ data: [{ id: "ilev_1", inventory_item_id: null }] })).toBe(false)
+        expect(ok({ data: [] })).toBe(false)
+        const earlier = { "Find the stock level": { data: [{ id: "ilev_1", inventory_item_id: "iitem_1" }] } }
+        expect(evaluate(id, "item_ok", "condition", itemFound([[5, 0]]), earlier)).toBe(true)
+        expect(evaluate(id, "item_ok", "condition", { data: [{ id: "iitem_OTHER" }] }, earlier)).toBe(false)
+        expect(evaluate(id, "item_ok", "condition", { data: [] }, earlier)).toBe(false)
+      })
+
+      it("adds up what is available across locations, reservations counted", () => {
+        expect(stockOf(itemFound([[10, 7], [4, 0]])).available).toBe(7)
+        expect(stockOf(itemFound([[3, 5]])).available).toBe(-2)
+        expect(stockOf(itemFound([])).available).toBe(0)
+        expect(stockOf(itemFound([[1, 0]])).reported).toBe(false)
+        expect(stockOf(itemFound([[1, 0]], { low_stock_alerted_at: "2026-11-24T08:00:00.000Z" })).reported).toBe(true)
+        expect(stockOf(itemFound([[1, 0]], { other: 1 })).reported).toBe(false)
+      })
+
+      it("alerts once on the way down, and rearms only when stock is back above the recovery level", () => {
+        const low = (available: number, reported: boolean) => evaluate(id, "went_low", "condition", { available, reported })
+        const back = (available: number, reported: boolean) => evaluate(id, "recovered", "condition", { available, reported })
+        expect(low(4, false)).toBe(true)    // newly below 5
+        expect(low(0, false)).toBe(true)
+        expect(low(4, true)).toBe(false)    // already reported: no repeat
+        expect(low(5, false)).toBe(false)   // at the threshold is not below it
+        expect(low(50, false)).toBe(false)
+        expect(back(10, true)).toBe(true)   // recovered, so forget
+        expect(back(9, true)).toBe(false)   // hovering between 5 and 10: stay quiet
+        expect(back(12, false)).toBe(false) // nothing to forget
+      })
+
+      it("says what is low, and says out of stock when nothing is left", () => {
+        const input = (available: number) => ({ ...itemFound([[available, 0]]), available })
+        expect(evaluate(id, "email", "to", input(3))).toBe("purchasing@example.com")
+        expect(evaluate(id, "email", "subject", input(3))).toBe("SKU-1 is running low")
+        expect(evaluate(id, "email", "subject", input(0))).toBe("SKU-1 is out of stock")
+        expect(evaluate(id, "email", "text", input(3))).toBe("SKU-1: 3 available across all locations. You will not be told again until it is back above 10.")
+        const noSku = { data: [{ id: "iitem_9", sku: null, title: "Hat", metadata: {} }], available: 2 }
+        expect(evaluate(id, "email", "subject", noSku)).toBe("Hat is running low")
+      })
+
+      it("marks and unmarks the item itself, in its metadata", () => {
+        expect(param(id, "tag", "entity")).toBe("inventory_item")
+        expect(param(id, "untag", "entity")).toBe("inventory_item")
+        expect(evaluate(id, "tag", "id", {}, { "Add up what is available": itemFound([[1, 0]]) })).toBe("iitem_1")
+        expect(evaluate(id, "untag", "id", itemFound([[20, 0]]))).toBe("iitem_1")
+        expect(param(id, "untag", "values")).toMatchObject({ low_stock_alerted_at: null })
+        const first = itemFound([[1, 0]])
+        const next = itemFound([[1, 0]], { low_stock_cycle: "last-alert" })
+        expect(evaluate(id, "email", "idempotency_key", first)).toBe("stock:iitem_1:initial")
+        expect(evaluate(id, "email", "idempotency_key", next)).toBe("stock:iitem_1:last-alert")
+      })
+    })
+
     it("high-value order review: the threshold, the prompt, the proposal and the approval text", () => {
       const id = "high-value-order-review"
       const order = (total: number) => ({ order: { id: "o1", totals: { total }, items: [{ title: "Watch" }] } })
@@ -143,6 +290,33 @@ describe("showcase automations", () => {
       expect(evaluate("low-stock-alert", "any", "condition", [])).toBe(false)
       expect(evaluate("low-stock-alert", "email", "subject", low)).toBe("2 stock level(s) are running low")
       expect(evaluate("low-stock-alert", "email", "text", low)).toBe("A at sloc_1: 3 available, C at sloc_2: 4 available")
+    })
+
+    it("low-stock alert: out of stock is its own list, and nothing is in both", () => {
+      const id = "low-stock-alert"
+      const at = (stocked: number, reserved: number, sku: string) => ({ stocked_quantity: stocked, reserved_quantity: reserved, location_id: "sloc_1", inventory_item: { sku } })
+      const levels = [at(10, 7, "LOW"), at(50, 0, "FINE"), at(5, 5, "ZERO"), at(0, 0, "EMPTY"), at(3, 5, "OVERSOLD"), at(5, 0, "EDGE")]
+      const run = (nodeId: string, vars: Record<string, unknown> = { threshold: 5 }) => {
+        const context = buildExpressionContext({ trigger: { type: "cron", data: {} } as any, automation: { id: "a", name: "A", variables: vars }, runId: "r", now: new Date(), input: { data: levels }, outputsByName: {} })
+        const result = getNode("filter")!.execute({
+          parameters: { items: levels, condition: param(id, nodeId, "condition") }, input: { data: levels }, container: {} as any,
+          trigger: { type: "cron", data: null }, automation: { id: "a", name: "A" },
+          evaluate: (expression: unknown, scope?: Record<string, unknown>) => evaluateExpression(expression as string, { ...context, ...(scope ?? {}) } as any),
+        } as any) as any
+        return result.output.map((l: any) => l.inventory_item.sku)
+      }
+      expect(run("out")).toEqual(["ZERO", "EMPTY", "OVERSOLD"])
+      expect(run("low")).toEqual(["LOW"])      // EDGE is exactly at the threshold: not below it
+      expect(run("low", { threshold: 6 })).toEqual(["LOW", "EDGE"])
+      const out = run("out")
+      expect(run("low").filter((sku: string) => out.includes(sku))).toEqual([])
+      const outLevels = levels.filter((l) => out.includes(l.inventory_item.sku))
+      expect(evaluate(id, "any_out", "condition", outLevels)).toBe(true)
+      expect(evaluate(id, "any_out", "condition", [])).toBe(false)
+      expect(evaluate(id, "email_out", "subject", outLevels)).toBe("3 stock level(s) are out of stock")
+      expect(evaluate(id, "email_out", "text", outLevels)).toBe("ZERO at sloc_1: 0 available, EMPTY at sloc_1: 0 available, OVERSOLD at sloc_1: -2 available")
+      expect(evaluate(id, "email_out", "to", outLevels)).toBe("purchasing@example.com")
+      expect(evaluate(id, "email", "to", outLevels)).toBe("purchasing@example.com")
     })
 
     it("the supplier flows give each run its own import id, and the product apply carries the preview's token", () => {

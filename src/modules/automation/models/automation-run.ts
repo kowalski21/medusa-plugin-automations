@@ -10,6 +10,7 @@ const AutomationRun = model.define("automation_run", {
   /** `{ items: NodeRun[] }`: one entry per executed node, in order. */
   node_runs: model.json(),
   /** Private encrypted execution data, separate from the redacted display log. */
+  wait_key: model.text().nullable(),
   wait_checkpoint: model.text().nullable(),
   resume_command: model.text().nullable(),
   resume_retry_at: model.dateTime().nullable(),
@@ -40,6 +41,7 @@ const AutomationRun = model.define("automation_run", {
   loop_controllers: model.hasMany(() => AutomationLoop, { mappedBy: "parent_run" }),
   automation: model.belongsTo(() => Automation, { mappedBy: "runs" }),
 }).cascades({ delete: ["loop_controllers"] }).indexes([
+  { name: "automation_run_event", on: ["wait_key"], where: "wait_key IS NOT NULL AND status = 'waiting'" },
   { name: "automation_run_loop_iteration", on: ["loop_id", "iteration"], unique: true, where: "loop_id IS NOT NULL" },
   { name: "automation_run_start_key_unique", on: ["start_key"], unique: true, where: "start_key IS NOT NULL" },
   { name: "automation_run_resume_retry", on: ["resume_retry_at"], where: "resume_retry_at IS NOT NULL AND deleted_at IS NULL" },

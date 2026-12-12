@@ -3,6 +3,7 @@ import { InjectTransactionManager, MedusaContext, MedusaError, MedusaService } f
 import Automation from "./models/automation"
 import AutomationCredential from "./models/automation-credential"
 import AutomationLoop from "./models/automation-loop"
+import AutomationState from "./models/automation-state"
 import AutomationRun from "./models/automation-run"
 import AutomationVersion from "./models/automation-version"
 import AutomationWorkflowOverride from "./models/workflow-override"
@@ -16,6 +17,7 @@ const MAX_EVENT_RUNS_PER_MINUTE = 60
 class AutomationModuleService extends MedusaService({
   Automation,
   AutomationCredential,
+  AutomationState,
   AutomationRun,
   AutomationLoop,
   AutomationVersion,
@@ -25,7 +27,7 @@ class AutomationModuleService extends MedusaService({
   @InjectTransactionManager()
   async mutateRun<T>(
     id: string,
-    mutate: (run: any, context: Context) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
+    mutate: (run: any, context: Context<any>) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
     @MedusaContext() context: Context<any> = {}
   ): Promise<T> {
     const [run] = await context.transactionManager.execute(
@@ -40,7 +42,7 @@ class AutomationModuleService extends MedusaService({
   @InjectTransactionManager()
   async mutateLoop<T>(
     id: string,
-    mutate: (loop: any, context: Context) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
+    mutate: (loop: any, context: Context<any>) => Promise<{ patch?: Record<string, any>; value: T }> | { patch?: Record<string, any>; value: T },
     @MedusaContext() context: Context<any> = {}
   ): Promise<T> {
     const [loop] = await context.transactionManager.execute('select id, parent_run_id, node_id, step_id, batch_size, total, cursor, active_child_id, status, next_check_at from automation_loop where id = ? for update', [id])
@@ -53,7 +55,7 @@ class AutomationModuleService extends MedusaService({
   @InjectTransactionManager()
   async withAutomationLock<T>(
     id: string,
-    work: (automation: any, context: Context) => Promise<T>,
+    work: (automation: any, context: Context<any>) => Promise<T>,
     @MedusaContext() context: Context<any> = {}
   ): Promise<T> {
     const [automation] = await context.transactionManager.execute(
@@ -61,6 +63,11 @@ class AutomationModuleService extends MedusaService({
     )
     if (!automation) throw new MedusaError(MedusaError.Types.NOT_FOUND, `Automation ${id} not found`)
     return work(automation, context)
+  }
+
+  @InjectTransactionManager()
+  async purgeExpiredState(@MedusaContext() context: Context<any> = {}) {
+    await context.transactionManager.execute("delete from automation_state where expires_at <= now()")
   }
 
   async reserveVersion(id: string, graph: Record<string, unknown>): Promise<number> {
@@ -90,6 +97,7 @@ class AutomationModuleService extends MedusaService({
         { automation_id: id, $or: [{ resume_retry_at: { $ne: null } }, { start_pending: true }] }, { take: 1 }, context
       )
       if (active.length || pending.length) throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "Cancel or finish this automation's active runs before deleting it")
+      await context.transactionManager.execute("delete from automation_state where automation_id = ?", [id])
       await this.softDeleteAutomations([id], {}, context)
     })
   }

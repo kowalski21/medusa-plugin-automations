@@ -3,6 +3,15 @@
   "version": "0.0.1",
   "description": "Medusa plugin: user-defined automations (triggers, nodes, expressions) on top of the workflow engine",
   "license": "MIT",
+  "medusaPluginManager": {
+    "schemaVersion": 1,
+    "label": "Automations",
+    "providerId": "automations",
+    "medusaVersions": ["2.22.6"],
+    "adminPath": "/automations",
+    "migrations": true,
+    "cleanup": "automation-data"
+  },
   "files": [
     ".medusa/server/**",
     "bin/**"
