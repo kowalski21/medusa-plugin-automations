@@ -38,6 +38,7 @@ import { queryDataNode } from "./builtin/query-data"
 import { runAutomationNode } from "./builtin/run-automation"
 import { runWorkflowNode } from "./builtin/run-workflow"
 import { respondToWebhookNode } from "./builtin/respond-to-webhook"
+import { sendNotificationNode } from "./builtin/send-notification"
 import { sendEmailNode } from "./builtin/send-email"
 import { sendSmsNode } from "./builtin/send-sms"
 import { showNotificationNode } from "./builtin/show-notification"
@@ -111,6 +112,7 @@ registerNode(splitOutNode)
 registerNode(loopNode)
 registerNode(loopEndNode)
 registerNode(mergeNode)
+registerNode(sendNotificationNode)
 registerNode(sendEmailNode)
 registerNode(sendSmsNode)
 registerNode(showNotificationNode)

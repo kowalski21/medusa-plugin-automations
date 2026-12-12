@@ -9,6 +9,11 @@ import { withAutomationQueryClient } from "../../../components/query-provider"
 type GuideEntry = { id: string; label: string; description: string; category: string; kind: "node" | "workflow"; typeInfo?: NodeTypeInfo; workflow?: WorkflowInfo }
 
 const EXAMPLES: Record<string, { setup: string; input: string; output: string }> = {
+  send_notification: {
+    setup: JSON.stringify({ channel: "feed", subject: "Order ready", text: "=Order #{{ $json.display_id }} is packed.", preview_only: true }, null, 2),
+    input: '{ "display_id": 1042 }',
+    output: '{ "display_id": 1042, "channel": "feed", "previewed": true, "notification_id": null }',
+  },
   set: { setup: '{\n  "fields": { "greeting": "Hello {{ $json.customer.first_name }}", "total": "={{ $json.items.length }}" }\n}', input: '{ "customer": { "first_name": "Ava" }, "items": ["book", "pen"] }', output: '{ "customer": { "first_name": "Ava" }, "items": ["book", "pen"], "greeting": "Hello Ava", "total": 2 }' },
   json: { setup: '{\n  "json": { "kind": "welcome", "email": "={{ $json.email }}", "enabled": true }\n}', input: '{ "email": "ava@example.com" }', output: '{ "kind": "welcome", "email": "ava@example.com", "enabled": true }' },
   query: { setup: '{\n  "entity": "customer",\n  "fields": ["id", "email", "first_name"],\n  "filters": { "email": "={{ $json.email }}" },\n  "limit": 1\n}', input: '{ "email": "ava@example.com" }', output: '{ "customers": [{ "id": "cus_123", "email": "ava@example.com", "first_name": "Ava" }] }' },
