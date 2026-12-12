@@ -1,4 +1,4 @@
-import { aggregateNode, compareDatasetsNode, filterNode, limitNode, removeDuplicatesNode, sortNode, splitOutNode } from "./builtin/data"
+import { summarizeNode, validateDataNode, renameFieldsNode, aggregateNode, compareDatasetsNode, filterNode, limitNode, removeDuplicatesNode, sortNode, splitOutNode } from "./builtin/data"
 import { cryptoNode } from "./builtin/crypto"
 import { extractFromFileNode } from "./builtin/extract-from-file"
 import { compressionNode } from "./builtin/compression"
@@ -104,6 +104,9 @@ registerNode(filterNode)
 registerNode(sortNode)
 registerNode(limitNode)
 registerNode(aggregateNode)
+registerNode(summarizeNode)
+registerNode(validateDataNode)
+registerNode(renameFieldsNode)
 registerNode(splitOutNode)
 registerNode(loopNode)
 registerNode(loopEndNode)

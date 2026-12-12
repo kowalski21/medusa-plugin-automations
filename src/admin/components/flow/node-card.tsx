@@ -79,7 +79,7 @@ const kindOf = (type: string): Kind => {
   if (type === "trigger") return "trigger"
   if (type.startsWith("inventory_")) return "data"
   if (["if", "switch", "stop", "loop", "loop_end", "merge", "no_op"].includes(type)) return "logic"
-  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "split_out", "date_time", "crypto", "csv", "compression", "extract_from_file", "uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
+  if (["set", "json", "code", "postgres_query", "postgres_backup", "query", "metadata", "log", "filter", "sort", "limit", "aggregate", "summarize", "rename_fields", "validate_data", "split_out", "date_time", "crypto", "csv", "compression", "extract_from_file", "uploaded_file", "uploaded_files", "uploaded_csv", "uploaded_pdf", "remove_duplicates", "compare_datasets"].includes(type)) return "data"
   if (["http_request", "emit_event", "run_automation", "send_email", "send_sms", "show_notification", "respond_to_webhook", "file_upload", "convert_to_file", "s3_upload"].includes(type)) return "network"
   if (type === "wait" || type === "approval") return "time"
   return "workflow"
@@ -136,7 +136,9 @@ const iconFor = (type: string): ReactNode => {
   if (type === "filter") return <Funnel />
   if (type === "sort") return <BarsArrowDown />
   if (type === "limit") return <ListBullet />
-  if (type === "aggregate") return <Layers3 />
+  if (type === "validate_data") return <CheckCircle />
+  if (type === "rename_fields") return <ArrowsPointingOut />
+  if (type === "aggregate" || type === "summarize") return <Layers3 />
   if (type === "split_out") return <ArrowsPointingOut />
   if (type === "send_email") return <Envelope />
   if (type === "send_sms") return <Phone />
@@ -264,6 +266,12 @@ export function describeNode(node: AutomationNode): string | null {
       return p.by ? trim(`${text(p.by).replace(/^=/, "")} ${p.order === "desc" ? "↓" : "↑"}`, 44) : "by value"
     case "limit":
       return p.count !== undefined ? `${p.from === "end" ? "last" : "first"} ${text(p.count)}` : null
+    case "summarize":
+      return Array.isArray(p.group_by) && p.group_by.length ? trim(p.group_by.join(", "), 44) : "the whole list"
+    case "validate_data":
+      return Array.isArray(p.rules) ? trim(p.rules.map(rule => rule?.field).join(", "), 44) : null
+    case "rename_fields":
+      return Array.isArray(p.mappings) ? trim(p.mappings.map(m => m?.from + " → " + m?.to).join(", "), 44) : null
     case "aggregate":
       return p.group_by ? trim(`by ${text(p.group_by)}`, 44) : "the whole list"
     case "split_out":

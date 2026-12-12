@@ -38,7 +38,7 @@ The built-in templates already cover: supplier price and stock feeds, new-produc
 
 ## Finance and reporting
 
-21. **Daily or weekly sales report.** Query totals, group by channel or product, make an Excel file, then email it or store it in S3. Needs the **Summarize** node for group-by sums and averages. Nodes: Order Export, Aggregate, Convert to File, S3 storage, Send email.
+21. **Daily or weekly sales report.** Query totals, group by channel or product, make an Excel file, then email it or store it in S3. Nodes: Order Export, Summarize, Convert to File, S3 storage, Send email.
 22. **Refund monitor.** Alert when refunds spike or one customer refunds repeatedly. Nodes: Find Orders, Aggregate, If, Send email.
 23. **Tax or accounting export.** Monthly orders and refunds as CSV to SFTP or S3, in the format the accountant expects. Nodes: Order Export, SFTP Destination or S3 Destination.
 24. **Invoice archive.** Store each order's invoice as a PDF in S3 under a unique key. Nodes: event trigger, HTTP request, S3 storage.
@@ -53,7 +53,6 @@ The built-in templates already cover: supplier price and stock feeds, new-produc
 ## Where the current nodes fall short
 
 - **Messaging:** there are no Slack, Telegram or WhatsApp nodes, so alerts go through email or generic HTTP.
-- **Aggregation:** group-by sums and averages need the Summarize node.
 - **Inbound email or forms:** there is no email trigger and no public form or upload URL.
 - **Payments and shipping:** no Stripe or carrier nodes, only generic HTTP.
 - **Agent tools:** an agent can read data and propose Medusa workflows, but cannot yet run another automation as a tool.
@@ -64,4 +63,4 @@ These use only nodes that already exist and cover the most common needs:
 
 1. **Fraud and risk triage** (#1)
 2. **Weekly catalog health check** (#11)
-3. **Daily or weekly sales report** (#21), once Summarize exists, or with Aggregate for simple totals
+3. **Daily or weekly sales report** (#21), with Summarize for grouped totals

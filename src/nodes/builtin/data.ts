@@ -1,3 +1,4 @@
+import { EMAIL } from "../../notify"
 import { MedusaError } from "@medusajs/framework/utils"
 import type { NodeDefinition } from "../registry"
 import { MAX_ITEMS, compareValues, getPath, isObject, listFrom, toNumber } from "./list-helpers"
@@ -108,12 +109,30 @@ export const limitNode: NodeDefinition<{ items?: unknown; count?: number; skip?:
 type Operation = { op?: string; field?: string; as?: string }
 const OPS = ["count", "sum", "avg", "min", "max", "first", "last", "list", "unique"]
 
+function operationName({ op, field, as }: Operation) {
+  return as?.trim() || (field ? `${op}_${field.replace(/\./g, "_")}` : String(op))
+}
+
+const operationsSchema = {
+  type: "array",
+  description: "What to work out. Each one reads a field of every item.",
+  items: {
+    type: "object",
+    required: ["op"],
+    properties: {
+      op: { enum: OPS, description: "count, sum, avg, min, max, first, last, list (all values) or unique (distinct values)." },
+      field: { type: "string", description: "The field to read, such as total or customer.email. Empty reads the item itself; count then counts the items." },
+      as: { type: "string", description: "The name of the result. Defaults to op_field." },
+    },
+  },
+}
+
 function aggregateGroup(items: unknown[], operations: Operation[]): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   for (const { op, field, as } of operations) {
     const values = items.map((item) => (field ? getPath(item, field) : item))
     const numbers = values.map(toNumber).filter((n): n is number => n !== undefined)
-    const name = as?.trim() || (field ? `${op}_${field.replace(/\./g, "_")}` : String(op))
+    const name = operationName({ op, field, as })
     switch (op) {
       case "count": result[name] = field ? values.filter((v) => v !== undefined && v !== null).length : items.length; break
       case "sum": result[name] = numbers.reduce((a, b) => a + b, 0); break
@@ -140,19 +159,7 @@ export const aggregateNode: NodeDefinition<{ items?: unknown; group_by?: string;
     properties: {
       items: ITEMS,
       group_by: { type: "string", description: "A field to group by, such as customer_id. Empty aggregates the whole list into one object; with a field the output is a list with one object per group, holding the group's `key`." },
-      operations: {
-        type: "array",
-        description: "What to work out. Each one reads a field of every item.",
-        items: {
-          type: "object",
-          required: ["op"],
-          properties: {
-            op: { enum: OPS, description: "count, sum, avg, min, max, first, last, list (all values) or unique (distinct values)." },
-            field: { type: "string", description: "The field to read, such as total or customer.email. Empty reads the item itself; count then counts the items." },
-            as: { type: "string", description: "The name of the result. Defaults to op_field." },
-          },
-        },
-      },
+      operations: operationsSchema,
     },
   },
   check: ({ operations }) => {
@@ -296,5 +303,171 @@ export const compareDatasetsNode: NodeDefinition<{ a?: unknown; b?: unknown; key
       output: { only_a, only_b, same, different },
       logs: [`only in A ${only_a.length}, only in B ${only_b.length}, same ${same.length}, different ${different.length}`],
     }
+  },
+}
+
+function invalid(message: string): never {
+  throw new MedusaError(MedusaError.Types.INVALID_DATA, message)
+}
+
+function rowsFor(type: string, items: unknown, input: unknown) {
+  const rows = listFrom(type, items, input)
+  if (rows.length > MAX_ITEMS) invalid(`${type}: lists are limited to ${MAX_ITEMS} items`)
+  return rows
+}
+
+function fieldName(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim()) && value !== "__proto__"
+}
+
+type Summary = { items?: unknown; group_by?: string[]; operations: Operation[] }
+
+export const summarizeNode: NodeDefinition<Summary> = {
+  type: "summarize",
+  label: "Summarize",
+  description: "Produce a list of report rows grouped by one or more fields. Leave grouping empty for one total row.",
+  parameters: {
+    type: "object", required: ["operations"],
+    properties: {
+      items: ITEMS,
+      group_by: { type: "array", items: { type: "string" }, description: "Field paths such as channel.id and currency_code. Each becomes a column." },
+      operations: operationsSchema,
+    },
+  },
+  execute: ({ parameters: { items, group_by = [], operations }, input }) => {
+    const rows = rowsFor("summarize", items, input)
+    if (!Array.isArray(group_by) || !group_by.every(fieldName)) invalid("summarize: choose valid grouping fields")
+    if (!Array.isArray(operations) || !operations.length) invalid("summarize: add at least one operation")
+    const names = new Set(group_by)
+    if (names.size !== group_by.length) invalid("summarize: duplicate grouping field")
+    for (const operation of operations) {
+      if (!operation?.op || !OPS.includes(operation.op)) invalid("summarize: choose a valid operation")
+      const name = operationName(operation)
+      if (!fieldName(name) || names.has(name)) invalid(`summarize: choose another output name for "${name}"`)
+      names.add(name)
+    }
+    if (!group_by.length) return { output: [aggregateGroup(rows, operations)] }
+    const groups = new Map<string, { fields: Record<string, unknown>; rows: unknown[] }>()
+    for (const row of rows) {
+      const fields = Object.fromEntries(group_by.map(path => [path, getPath(row, path) ?? null]))
+      const id = JSON.stringify(fields)
+      const group = groups.get(id) ?? { fields, rows: [] }
+      group.rows.push(row)
+      groups.set(id, group)
+    }
+    return { output: Array.from(groups.values(), group => ({ ...group.fields, ...aggregateGroup(group.rows, operations) })) }
+  },
+}
+
+type Mapping = { from: string; to: string }
+
+export const renameFieldsNode: NodeDefinition<{ items?: unknown; mappings: Mapping[] }> = {
+  type: "rename_fields",
+  label: "Rename Fields",
+  description: "Rename top-level fields together on a record or list. Missing fields are skipped. Existing fields are protected.",
+  parameters: {
+    type: "object", required: ["mappings"],
+    properties: {
+      items: { description: "A record or list. Defaults to this node's input." },
+      mappings: { type: "array", items: {
+        type: "object", required: ["from", "to"],
+        properties: { from: { type: "string" }, to: { type: "string" } },
+      } },
+    },
+  },
+  execute: ({ input, parameters: { items, mappings } }) => {
+    if (!Array.isArray(mappings) || !mappings.length) invalid("rename_fields: add at least one mapping")
+    const names = new Map<string, string>()
+    const targets = new Set<string>()
+    for (const mapping of mappings) {
+      if (!fieldName(mapping?.from) || !fieldName(mapping.to)) invalid("rename_fields: enter both field names")
+      if (names.has(mapping.from) || targets.has(mapping.to)) invalid("rename_fields: each source and destination must be unique")
+      names.set(mapping.from, mapping.to)
+      targets.add(mapping.to)
+    }
+    const rename = (row: unknown, index: number) => {
+      if (!isObject(row)) invalid(`rename_fields: expected a record at index ${index}`)
+      const entries = Object.entries(row).map(([field, value]) => {
+        const target = names.get(field) ?? field
+        if (!names.has(target) && field !== target && Object.hasOwn(row, target)) {
+          invalid(`rename_fields: "${target}" already exists at index ${index}`)
+        }
+        return [target, value]
+      })
+      return Object.fromEntries(entries)
+    }
+    const source = items === "" ? input : items ?? input
+    return { output: Array.isArray(source) ? rowsFor("rename_fields", source, input).map(rename) : rename(source, 0) }
+  },
+}
+
+type Rule = { field: string; kind: string; required?: boolean; min?: number; max?: number }
+const kinds = ["any", "string", "number", "integer", "boolean", "email", "array", "object"]
+
+function violation(rule: Rule, value: unknown): string | undefined {
+  if (value == null || (typeof value === "string" && !value.trim())) {
+    return rule.required === false ? undefined : "required"
+  }
+  switch (rule.kind) {
+    case "any": return
+    case "email": return typeof value === "string" && EMAIL.test(value) ? undefined : "expected email"
+    case "array": return Array.isArray(value) ? undefined : "expected array"
+    case "object": return isObject(value) ? undefined : "expected object"
+    case "number":
+    case "integer": {
+      const number = toNumber(value)
+      if (number === undefined || (rule.kind === "integer" && !Number.isInteger(number))) return `expected ${rule.kind}`
+      if (rule.min !== undefined && number < rule.min) return `minimum ${rule.min}`
+      if (rule.max !== undefined && number > rule.max) return `maximum ${rule.max}`
+      return
+    }
+    default: return typeof value === rule.kind ? undefined : `expected ${rule.kind}`
+  }
+}
+
+export const validateDataNode: NodeDefinition<{ items?: unknown; rules: Rule[] }> = {
+  type: "validate_data",
+  label: "Validate Data",
+  description: "Check a list of records. Follow invalid if any row fails. Both branches return valid rows and invalid entries with index, item and errors.",
+  outputs: ["valid", "invalid"],
+  parameters: {
+    type: "object", required: ["rules"],
+    properties: {
+      items: ITEMS,
+      rules: { type: "array", items: {
+        type: "object", required: ["field", "kind"],
+        properties: {
+          field: { type: "string", description: "Field path, such as customer.email." },
+          kind: { enum: kinds, description: "Numeric rules accept numeric text from CSV files." },
+          required: { type: "boolean", default: true, "x-show-default": true },
+          min: { type: "number", description: "Inclusive minimum for numbers and integers." },
+          max: { type: "number", description: "Inclusive maximum for numbers and integers." },
+        },
+      } },
+    },
+  },
+  execute: ({ input, parameters: { items, rules } }) => {
+    if (!Array.isArray(rules) || !rules.length) invalid("validate_data: add at least one rule")
+    for (const rule of rules) {
+      if (!fieldName(rule?.field) || !kinds.includes(rule.kind)) invalid("validate_data: choose a field and type")
+      if (rule.min !== undefined || rule.max !== undefined) {
+        if (!["number", "integer"].includes(rule.kind)) invalid("validate_data: bounds require a numeric type")
+        if ([rule.min, rule.max].some(n => n !== undefined && !Number.isFinite(n))) invalid("validate_data: bounds must be numbers")
+        if (rule.min !== undefined && rule.max !== undefined && rule.min > rule.max) invalid("validate_data: minimum exceeds maximum")
+      }
+    }
+    const valid: unknown[] = []
+    const rejected: { index: number; item: unknown; errors: string[] }[] = []
+    rowsFor("validate_data", items, input).forEach((item, index) => {
+      const errors: string[] = []
+      if (!isObject(item)) errors.push("expected a record")
+      else for (const rule of rules) {
+        const error = violation(rule, getPath(item, rule.field))
+        if (error) errors.push(`${rule.field}: ${error}`)
+      }
+      if (errors.length) rejected.push({ index, item, errors })
+      else valid.push(item)
+    })
+    return { output: { valid, invalid: rejected }, branch: rejected.length ? "invalid" : "valid" }
   },
 }

@@ -1,4 +1,4 @@
-import { aggregateNode, filterNode, limitNode, sortNode, splitOutNode } from "../builtin/data"
+import { summarizeNode, validateDataNode, renameFieldsNode, aggregateNode, filterNode, limitNode, sortNode, splitOutNode } from "../builtin/data"
 import { evaluateExpression } from "../../expression"
 
 const orders = [
@@ -95,5 +95,48 @@ describe("split out", () => {
   it("says when there is no list there", async () => {
     await expect(run(splitOutNode, { field: "nope" }, order)).rejects.toThrow(/"nope" is not a list/)
     await expect(run(splitOutNode, {}, order)).rejects.toThrow(/not a list/)
+  })
+})
+
+describe("report and import nodes", () => {
+  it("keeps currencies separate and uses named grouping columns", async () => {
+    const operations = [{ op: "count" }, { op: "sum", field: "amount", as: "sales" }, { op: "avg", field: "amount" }]
+    const items = [
+      { shop: { id: 1 }, currency: "GHS", amount: "5" },
+      { shop: { id: 1 }, currency: "USD", amount: 9 },
+      { shop: { id: 1 }, currency: "GHS", amount: 3 },
+    ]
+    expect((await run(summarizeNode, { group_by: ["shop.id", "currency"], operations, items })).output).toEqual([
+      { "shop.id": 1, currency: "GHS", count: 2, sales: 8, avg_amount: 4 },
+      { "shop.id": 1, currency: "USD", count: 1, sales: 9, avg_amount: 9 },
+    ])
+    expect((await run(summarizeNode, { operations }, [])).output).toEqual([{ count: 0, sales: 0, avg_amount: null }])
+    await expect(run(summarizeNode, { operations, group_by: ["sales"] })).rejects.toThrow(/output name/)
+  })
+
+  it("preserves valid values and reports every failed check with the source index", async () => {
+    const rules = [
+      { field: "qty", kind: "integer", min: 0, max: 10 },
+      { field: "customer.email", kind: "email", required: false },
+      { field: "paid", kind: "boolean" },
+    ]
+    const good = { qty: "0", paid: false }
+    const bad = { qty: 11, customer: { email: "oops" } }
+    expect(await run(validateDataNode, { rules }, [good, bad])).toMatchObject({
+      branch: "invalid", output: { valid: [good], invalid: [{
+        index: 1, item: bad, errors: ["qty: maximum 10", "customer.email: expected email", "paid: required"],
+      }] },
+    })
+    expect((await run(validateDataNode, { rules }, [good])).branch).toBe("valid")
+    await expect(run(validateDataNode, { rules: [] })).rejects.toThrow(/one rule/)
+  })
+
+  it("swaps fields simultaneously and refuses data loss", async () => {
+    const mappings = [{ from: "a", to: "b" }, { from: "b", to: "a" }]
+    const row = { a: 0, b: false, keep: "x" }
+    expect((await run(renameFieldsNode, { mappings }, row)).output).toEqual({ a: false, b: 0, keep: "x" })
+    expect((await run(renameFieldsNode, { mappings }, [{ a: 1 }, {}])).output).toEqual([{ b: 1 }, {}])
+    await expect(run(renameFieldsNode, { mappings: mappings.slice(0, 1) }, [row])).rejects.toThrow(/already exists/)
+    expect(row.a).toBe(0)
   })
 })
