@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process"
 import { createWriteStream, promises as fs } from "node:fs"
 import { basename, resolve } from "node:path"
-import { randomUUID } from "node:crypto"
 import { finished } from "node:stream/promises"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import type { NodeDefinition } from "../registry"

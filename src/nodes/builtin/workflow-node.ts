@@ -1,6 +1,6 @@
 import { listRuntimeWorkflows } from "../../discovery/runtime"
 import type { NodeDefinition } from "../registry"
-import { runWorkflowById, undoWorkflow } from "./run-workflow"
+import { executeSelectedWorkflow, undoWorkflow } from "./run-workflow"
 
 /** A node type of the form `workflow:<workflow id>` runs that workflow. */
 export const WORKFLOW_NODE_PREFIX = "workflow:"
@@ -33,9 +33,8 @@ export function workflowNodeFor(type: string): NodeDefinition | undefined {
     definition = {
       type,
       label: labelOf(workflowId),
-      description: `Runs the "${workflowId}" workflow. Undone if a later node fails (durable mode).`,
-      execute: ({ parameters, container, durable }) =>
-        runWorkflowById(workflowId, parameters, { container, durable }),
+      description: `Runs the "${workflowId}" workflow. Rollback depends on workflow step handlers.`,
+      execute: args => executeSelectedWorkflow({ ...args, parameters: { workflow_id: workflowId, input: args.parameters } }),
       compensate: ({ container, compensation }) =>
         undoWorkflow(workflowId, compensation, container),
     }

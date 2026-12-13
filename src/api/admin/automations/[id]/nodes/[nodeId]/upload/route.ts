@@ -49,6 +49,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
       node,
       automation: { id: automation.id, name: automation.name, variables: automation.variables as any },
       container: req.scope,
+      actorId: req.auth_context?.actor_id,
       lastRun: null,
       trigger: { type: "manual", data: { file: stored[0], files: stored, fields: {} } },
     })

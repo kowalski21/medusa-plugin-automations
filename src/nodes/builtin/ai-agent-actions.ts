@@ -32,7 +32,7 @@ export const agentApplyActions: NodeDefinition<ApplyParameters> = {
     },
   },
   check: ({ allowed_workflows }) => (Array.isArray(allowed_workflows) && !listOf(allowed_workflows).length ? ["parameters.allowed_workflows: list at least one workflow"] : []),
-  execute: async ({ parameters, input, container, durable }) => {
+  execute: async ({ parameters, input, container, durable, automation }) => {
     const allowed = listOf(parameters.allowed_workflows)
     if (!allowed.length) return refuse("list the workflows this node may run")
     if (!isObject(input) || !isObject(input.approval) || input.approval.approved !== true) {
@@ -51,7 +51,7 @@ export const agentApplyActions: NodeDefinition<ApplyParameters> = {
     for (const action of actions) {
       try {
         // Each action has its own transaction, so a replay of this node does not collide with, or repeat, another.
-        const result = await runWorkflowById(action.workflow_id, action.input, { container, durable: durable && { ...durable, node_id: `${durable.node_id}:${action.id}` } })
+        const result = await runWorkflowById(action.workflow_id, action.input, { owner: automation.id, container, durable: durable && { ...durable, node_id: `${durable.node_id}:${action.id}` } })
         applied.push({ id: action.id, workflow_id: action.workflow_id, result: result.output })
         done.push({ id: action.id, workflow_id: action.workflow_id, compensation: result.compensation })
       } catch (error) {

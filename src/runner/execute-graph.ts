@@ -1,3 +1,4 @@
+import { checkValue } from "../automation-contract"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { CredentialSession } from "../credentials"
 import { EvaluationLimits } from "../expression"
@@ -110,6 +111,7 @@ export async function executeGraph({
 
   const start = graph.nodes.find((node) => node.type === TRIGGER_NODE_TYPE)!
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
+  let returned: {value: unknown} | undefined
   let finalOutput: unknown
   const outputsByName: Record<string, unknown> = Object.create(null)
   const now = new Date()
@@ -130,6 +132,8 @@ export async function executeGraph({
       return { status: "failed", node_runs: nodeRuns, error: replayed }
     }
     nodeRuns.push(...replayed)
+    const prior = replayed.find(item=>item.node_type==="return_data" && item.status==="success")
+    if(prior) returned={value:prior.output}
   }
 
   // what each node remembers between its executions (a loop), and what joining nodes have been given so far
@@ -181,7 +185,7 @@ export async function executeGraph({
     const startedAt = new Date().toISOString()
 
     try {
-      if (node.pinned && trigger.type === "manual" && node.type !== TRIGGER_NODE_TYPE) {
+      if (node.pinned && trigger.type === "manual" && node.type !== TRIGGER_NODE_TYPE && node.type !== "return_data") {
         // a pinned node is not run: its sample stands in for the result
         finalOutput = node.pinned.output
         outputsByName[node.name] = node.pinned.output
@@ -230,6 +234,7 @@ export async function executeGraph({
         trigger,
         automation: { id: automation.id, name: automation.name },
         run_id: runId,
+        node_id: node.id,
         container,
         evaluate: makeEvaluate(context, expressionLimits),
         state: states.get(node.id),
@@ -249,6 +254,11 @@ export async function executeGraph({
       }
 
       const branch = result.branch ?? "main"
+      if(node.type==="return_data"){
+        if(returned)throw new Error("Multiple Return Data nodes ran. Use mutually exclusive branches.")
+        checkValue(graph,"output",result.output)
+        returned={value:result.output}
+      }
       finalOutput = result.output
       outputsByName[node.name] = result.output
 
@@ -316,7 +326,8 @@ export async function executeGraph({
     }
   }
 
-  return { status: "success", node_runs: nodeRuns, output: finalOutput }
+  if (!returned && graph.nodes.some(n=>n.type==="return_data")) return { status:"failed", node_runs:nodeRuns,error:"No Return Data branch was reached" }
+  return { status: "success", node_runs: nodeRuns, output: returned ? returned.value : finalOutput }
   }
 }
 

@@ -1,3 +1,4 @@
+import { workflowPreset } from "./workflow-presets"
 import fs from "node:fs"
 import path from "node:path"
 import {
@@ -34,7 +35,12 @@ export type WorkflowCatalogEntry = {
   hooks: string[]
   steps: { name: string; compensable: boolean }[]
   required_modules: string[]
-  /** True when at least one step has compensation, so the run can be undone. */
+  preset?: boolean
+  defaults?: Record<string, unknown>
+  require_approval?: boolean
+  restricted?: boolean
+  retry_safe?: boolean
+  /** At least one step declares compensation. */
   can_rollback: boolean
   /** Hidden from the palette; the workflow can still be used by id. */
   hidden: boolean
@@ -139,15 +145,21 @@ function entryFor(
 ): WorkflowCatalogEntry {
   const typed = manifest?.workflows[runtime.id]
   const override = getOverride(runtime.id)
+  const preset = workflowPreset(runtime.id)
   return {
     id: runtime.id,
     node_type: `workflow:${runtime.id}`,
-    label: override?.label ?? labelOf(runtime.id),
+    preset: Boolean(preset),
+    defaults: preset?.defaults,
+    require_approval: preset?.requireApproval,
+    restricted: Boolean(preset?.allowedAutomations || preset?.allowedTrialActors || preset?.disabled),
+    retry_safe: preset?.retrySafe,
+    label: override?.label ?? preset?.label ?? labelOf(runtime.id),
     source: typed?.source ?? "unknown",
-    category: override?.category ?? typed?.category ?? null,
+    category: override?.category ?? preset?.category ?? typed?.category ?? null,
     summary: typed?.summary ?? null,
     description: override?.description ?? typed?.description ?? null,
-    typed: Boolean(typed) || Boolean(override?.input),
+    typed: Boolean(preset?.input) || Boolean(typed) || Boolean(override?.input),
     hooks: typed?.hooks ?? [],
     steps: runtime.steps,
     required_modules: runtime.required_modules,
@@ -211,11 +223,16 @@ export function getWorkflowDetail(id: string): WorkflowCatalogDetail | undefined
   const typed = cached?.workflows[id]
   const override = getOverride(id) ?? null
 
-  const discoveredInput = typed?.input ?? null
-  const discoveredOutput = typed?.output ?? null
+  const preset = workflowPreset(id)
+  const original = preset?.input ?? typed?.input ?? null
+  const root = typeof original?.$ref === "string" ? cached?.definitions[original.$ref.replace("#/definitions/", "")] : original
+  const discoveredInput = preset?.inputProperties && root?.type === "object"
+    ? { ...root, properties: { ...(root.properties as Record<string, JsonSchema>), ...preset.inputProperties } }
+    : original
+  const discoveredOutput = preset?.output ?? typed?.output ?? null
   const input = override?.input ?? discoveredInput
   const output = override?.output ?? discoveredOutput
-  const all = { ...(cached?.definitions ?? {}), ...(override?.definitions ?? {}) }
+  const all = { ...(cached?.definitions ?? {}), ...(preset?.definitions ?? {}), ...(override?.definitions ?? {}) }
 
   return {
     ...entryFor(runtime, cached),
@@ -227,7 +244,7 @@ export function getWorkflowDetail(id: string): WorkflowCatalogDetail | undefined
       output: discoveredOutput,
       definitions: referencedDefinitions(
         [discoveredInput, discoveredOutput],
-        cached?.definitions ?? {}
+        { ...(cached?.definitions ?? {}), ...(preset?.definitions ?? {}) }
       ),
     },
     override,

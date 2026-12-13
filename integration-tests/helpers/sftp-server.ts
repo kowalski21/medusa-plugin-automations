@@ -7,7 +7,8 @@ const { STATUS_CODE, OPEN_MODE } = utils.sftp
 /** A small in-memory SFTP server for tests: password login, files written, renamed, removed and stat-ed. */
 export async function startSftpServer(options: { password?: string; failRename?: boolean } = {}) {
   const { private: privateKey, public: publicKey } = utils.generateKeyPairSync("ed25519")
-  const fingerprint = "SHA256:" + createHash("sha256").update(utils.parseKey(publicKey)!.getPublicSSH()).digest("base64").replace(/=+$/, "")
+  // The generated OpenSSH public key already contains the wire bytes in base64.
+  const fingerprint = "SHA256:" + createHash("sha256").update(Buffer.from(publicKey.split(" ")[1], "base64")).digest("base64").replace(/=+$/, "")
   const files = new Map<string, Buffer>()
   /** Seconds since the epoch, per path. A file written without one is stamped now. */
   const modified = new Map<string, number>()

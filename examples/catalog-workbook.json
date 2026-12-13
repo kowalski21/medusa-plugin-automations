@@ -1,0 +1,147 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "02 · Merchandising | Live catalog workbook",
+  "description": "Read up to 1,000 current products. The two branches produce a private Excel catalog and a count by publication status. Inspect the run for both outputs. No product changes.",
+  "trigger_type": "manual",
+  "execution_mode": "simple",
+  "variables": null,
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "name": "Manual start",
+        "type": "trigger"
+      },
+      {
+        "id": "catalog",
+        "name": "Read live products",
+        "type": "query",
+        "parameters": {
+          "entity": "product",
+          "fields": [
+            "id",
+            "title",
+            "handle",
+            "status",
+            "created_at"
+          ],
+          "limit": 1000
+        }
+      },
+      {
+        "id": "rows",
+        "name": "Extract products",
+        "type": "split_out",
+        "parameters": {
+          "field": "data"
+        }
+      },
+      {
+        "id": "sort",
+        "name": "Sort by title",
+        "type": "sort",
+        "parameters": {
+          "by": "title",
+          "order": "asc"
+        }
+      },
+      {
+        "id": "branch0",
+        "name": "Catalog workbook",
+        "type": "convert_to_file",
+        "parameters": {
+          "format": "xlsx",
+          "filename": "catalog-overview",
+          "sheet_name": "Products",
+          "columns": [
+            "title",
+            "handle",
+            "status",
+            "id",
+            "created_at"
+          ],
+          "store": true,
+          "access": "private"
+        }
+      },
+      {
+        "id": "branch1",
+        "name": "Count by status",
+        "type": "summarize",
+        "parameters": {
+          "group_by": [
+            "status"
+          ],
+          "operations": [
+            {
+              "op": "count",
+              "as": "products"
+            }
+          ]
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "start",
+        "target": "catalog"
+      },
+      {
+        "source": "catalog",
+        "target": "rows"
+      },
+      {
+        "source": "rows",
+        "target": "sort"
+      },
+      {
+        "source": "sort",
+        "target": "branch0",
+        "output": "main"
+      },
+      {
+        "source": "sort",
+        "target": "branch1",
+        "output": "main"
+      }
+    ]
+  },
+  "layout": {
+    "start": {
+      "x": 0,
+      "y": 0
+    },
+    "catalog": {
+      "x": 220,
+      "y": 0
+    },
+    "rows": {
+      "x": 440,
+      "y": 0
+    },
+    "sort": {
+      "x": 660,
+      "y": 0
+    },
+    "branch0": {
+      "x": 880,
+      "y": -85
+    },
+    "branch1": {
+      "x": 880,
+      "y": 85
+    }
+  },
+  "notes": [
+    {
+      "id": "sticky:catalog-workbook",
+      "x": 0,
+      "y": -190,
+      "w": 460,
+      "h": 135,
+      "color": "blue",
+      "text": "Read up to 1,000 current products. The two branches produce a private Excel catalog and a count by publication status. Inspect the run for both outputs. No product changes."
+    }
+  ]
+}

@@ -1,3 +1,10 @@
+import { checkValue, contractOf } from "../automation-contract"
+import { resolvedCallProblems } from "../nodes/builtin/run-automation"
+import { childGraph } from "./child-automation"
+import { listFrom } from "../nodes/builtin/list-helpers"
+import { inspectWorkflow } from "../nodes/builtin/run-workflow"
+import { workflowIdOf } from "../nodes/builtin/workflow-node"
+import { authorizeWorkflow, workflowPreset } from "../discovery/workflow-presets"
 import { attachmentRunner } from "./attachments"
 import { MedusaContainer } from "@medusajs/framework/types"
 import { CredentialSession } from "../credentials"
@@ -9,6 +16,8 @@ const isPlaceholder = (value: unknown) =>
   typeof value === "string" && (value.startsWith("[truncated:") || value === "[not serialisable]")
 
 export type RunSingleNodeInput = {
+  actorId?: string
+  validateOnly?: boolean
   graph: AutomationGraph
   node: AutomationNode
   automation: { id: string; name: string; variables?: Record<string, unknown> | null }
@@ -43,6 +52,8 @@ export async function runSingleNode({
   lastRun,
   input,
   trigger: givenTrigger,
+  actorId,
+  validateOnly,
 }: RunSingleNodeInput): Promise<RunSingleNodeResult> {
   const definition = getNode(node.type)
   if (!definition) throw new Error(`Unknown node type "${node.type}"`)
@@ -91,6 +102,32 @@ export async function runSingleNode({
   try {
     const context = buildExpressionContext({ trigger, automation, runId, now: new Date(), input: value, outputsByName, credentials: await session.forSettings(node.parameters) })
     const parameters = resolveNodeParameters(definition, node.parameters ?? {}, context)
+    if (validateOnly) {
+      if(node.type==="run_automation"){
+        const id=parameters.automation_id
+        if(typeof id!=="string" || !id || id===automation.id)throw new Error("Select a different automation")
+        const errors=resolvedCallProblems(parameters)
+        if(errors.length)throw new Error(errors.join(", "))
+        const {child,graph:target}=await childGraph(container.resolve("automation"),id,parameters.version as number|undefined,automation.id)
+        const values=parameters.for_each?listFrom("run_automation",parameters.items,value):[parameters.input===undefined?value:parameters.input]
+        if(values.length>1000)throw new Error("Maximum 1,000 child inputs")
+        for(const item of values)checkValue(target,"input",item)
+        const output={automation:child.name,version:parameters.version??child.version,schema:contractOf(target).input?"validated":"undeclared",input:parameters.for_each?values:values[0]}
+        return {node_run:session.redact({...base,status:"success" as const,output:forLog(output),finished_at:new Date().toISOString()}),input_source:source}
+      }
+      const id = workflowIdOf(node.type)
+      if (!id && node.type !== "run_workflow") throw new Error("Validation only is available for workflow and automation calls")
+      const p = id ? { workflow_id: id, input: parameters } : parameters
+      const { detail } = inspectWorkflow(p, true)
+      authorizeWorkflow(detail.id, automation.id, false, true)
+      const output = { workflow_id: detail.id, input: p.input, schema: detail.input ? "validated" : "unavailable", approval_required: !!(p.require_approval || detail.require_approval) }
+      return { node_run: session.redact({ ...base, status: "success" as const, output: forLog(output), finished_at: new Date().toISOString() }), input_source: source }
+    }
+    const workflowId = workflowIdOf(node.type) ?? (node.type === "run_workflow" ? parameters.workflow_id : undefined)
+    if (typeof workflowId === "string") {
+      const allowed = workflowPreset(workflowId)?.allowedTrialActors
+      if (allowed && (!actorId || !allowed.includes(actorId))) throw new Error("You cannot execute live trials of this workflow")
+    }
     const result = await definition.execute({
       evaluate: makeEvaluate(context),
       state: {},
@@ -100,6 +137,7 @@ export async function runSingleNode({
       trigger,
       automation: { id: automation.id, name: automation.name },
       run_id: runId,
+      node_id: node.id,
       container,
       credentials: session,
       runAttachments: attachmentRunner({

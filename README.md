@@ -502,6 +502,12 @@ are removed again.
 - **Uploaded PDF** reads the text of up to 200 pages (`pages`, `text`, `page_count`). A scanned PDF has no text to read and
   comes out with `has_text: false`: there is no OCR. A password-protected or damaged PDF is refused, and so is one that takes more
   than 30 seconds.
+- **PDF Generator** (`pdf_generator`) writes A4 or Letter invoices, receipts, packing slips and reports using LibPDF.
+  Set `title` and optionally `issuer`, `reference`, `text`, `total` and `notes`. Supply the formatted final total from the order.
+  For a table, set `items` to `={{ $json.items }}` and `columns` to e.g. `[{"field":"title","label":"Item"},{"field":"quantity","label":"Qty","align":"right"}]`.
+  Headers repeat across pages. The node returns `{ file, pages }` with a private File Module ID by default.
+  Set `access` to `public` to request a URL. Limits are six columns, 3,000 rows, 100 pages and 10 MB.
+  Each row must fit on a page. Text must be supported by the embedded DejaVu Sans fonts.
 - **Convert to File** turns data into a file: a list into **CSV** or **Excel**, any data into **JSON**, or text into a text
   file. Name the `columns` when their order matters (data stored in the database comes back with its fields shortest name first).
   CSV text starting with `=`, `+`, `-` or `@` gets a leading quote unless you turn that off, and in Excel it is always stored as
@@ -831,14 +837,54 @@ button.
 
 ### Running one automation from another
 
-`run_automation` starts another automation with the node's `input` (default:
-its own input) as the trigger data, `{ type: "automation", parent: { automation_id,
-run_id, chain } }`. The other automation may be inactive. A loop or a self-call
-fails the node, and a chain stops at 5 automations deep. With `wait` on, the
-node polls the other run until it finishes (or `timeout_seconds`), and fails if
-that run failed. The other run is a separate run with its own log. Nothing the
-other automation did is undone if the parent fails later. A durable parent that
-retries this node starts the other automation again.
+Use **Run Automation** to call a saved graph. **Run Workflow** calls a Medusa
+workflow by ID. An automation can contain both.
+
+1. Open the child in the editor and select its trigger. Under **Reuse in
+   other automations**, choose **Reusable library**. Optionally supply
+   input and output schemas, or restrict calls to named parent IDs. Save
+   changes. The list's **Reusable library** filter shows opted-in entries.
+   Existing graphs stay callable outside the library. **Private** refuses
+   new calls, including calls pinned to old versions.
+2. Finish a result branch with **Return Data**. Leave the value unset for
+   pass-through or map output fields. With explicit returns, exactly one
+   return must execute. Sibling branches still finish. An output schema
+   requires a return node. Graphs without one keep their last successful
+   output behavior.
+3. Add **Run Automation** to the parent. Review the child connections
+   and choose latest or pin a saved graph version. Only the graph and
+   its schemas are pinned. Permissions, variables and execution mode
+   come from the current automation. Inactive children can still be called.
+4. In **Inputs**, map fields or use incoming data. **Output** provides
+   copyable expressions. In **Test**, validate the resolved payload without
+   dispatch, or explicitly run the child against the store.
+5. In the run log, expand **Child runs** to open individual runs. The child
+   log links back to its parent. The child's trigger shows saved callers
+   under **Called by**. Dynamic expression targets are resolved at run time.
+
+The child receives the mapped input as trigger data. Its trigger also
+contains the parent automation, run and node IDs and the chain of callers.
+Static cycles are refused on save. Runtime checks stop recursive calls and
+limit the chain to five automations. Input constraints apply to calls from
+other automations. Each item in a batch is checked before dispatch.
+
+With **Wait for completion** on, the node waits up to 300 seconds by
+default and propagates failure to the parent's error handling. Turning it
+off returns the new run ID immediately. A per-item call always waits and
+returns results in input order. Set concurrency between one and five.
+A durable retry reuses the child run for the same parent run, node and item
+index. Parent rollback does not undo independent child side effects.
+
+#### Repeatable dispatch demo
+
+The [dispatch briefing](examples/dispatch-briefing.json) calls the
+[order snapshot](examples/live-order-snapshot.json) with a limit of five.
+The snapshot uses Medusa's `get-orders-list` workflow. If no orders exist
+it returns three labeled examples. No orders are created or updated.
+Run the parent without input and open **Shift briefing**. To use the files
+on another store, import the child first and replace the parent's
+`automation_id` and `version` with that store's child ID and saved version,
+or omit the version to follow the latest graph.
 
 ## Built-in nodes
 
@@ -868,7 +914,8 @@ top-level field. The downstream node can read `$json.event.data` and `$json.inpu
 | `order_lookup` | `order_id`, `display_id`, `customer_email`, `customer_id`, `status`, `since`, `until`, `limit` (default 20, up to 100) | `{ count, matching, order, orders }`, newest first, on output `found` or `not_found`. Each order has `id`, `display_id`, `status`, `currency_code`, `created_at`, `email`, `customer_id`, `items` (`sku`, `title`, `quantity`, `unit_price`, `subtotal`, `discount`, `tax`, `total`) and `totals` (`shipping`, `discount`, `tax`, `total`, `paid`, `refunded`). The totals are Medusa's own, in the currency's major unit and rounded to its decimals. Discount and shipping are before tax. A filter you set whose expression has no value (an email missing from the trigger, say) **fails the node**; it is never dropped, which would return someone else's orders |
 | `customer_lookup` | `customer_id`, `email`, `include_order_summary`, `limit` (default 20, up to 100; 50 with the summary) | `{ count, matching, customer, customers }` on `found` or `not_found`. A customer has `id`, `email`, names, `phone`, `company_name`, `has_account`, `created_at` and `groups`. With `include_order_summary`, `order_summary`: `orders`, `first_order_at`, `last_order_at` and `by_currency` (`orders`, `total_spent`) for orders that are not canceled and were placed while signed in. Currencies are never added together, and a customer with more than 2,000 orders gets `{ complete: false }` instead of a partial total |
 | `run_workflow` | `workflow_id`, `input` | the workflow's result |
-| `run_automation` | `automation_id`, `input`, `wait` (default true), `timeout_seconds` (default 300) | the output of the other automation's last successful node; with `wait` off, `{ started, automation_id }` |
+| `run_automation` | `automation_id`, optional `version`, `input`, `wait`, `timeout_seconds`, `for_each`, `items`, `concurrency` | child result or a background run reference |
+| `return_data` | optional `value` | explicit result of this automation |
 | `log` | `label`, `data` | the input, unchanged; prints `data` (default: the input) to the server log and shows it in the run log, cut at 10,000 characters |
 | `switch` | `value`, `cases` (`[{ name, equals }]`) | the input, unchanged; follows the output named by the first case whose `equals` is deeply and strictly equal to `value` (`100` is not `"100"`), or `default`. Each case is an output of the node, so the editor draws one connection point per case. Saving is refused for a wire from a case that no longer exists, a repeated or empty name, or the name `default` |
 | `stop` | `fail`, `message` | the input, unchanged, with no outputs: it ends its path as a success and logs `message`. With `fail` on it fails the run with `message` instead (in durable mode earlier steps are then compensated). Saving is refused for `fail` without a message |
@@ -917,16 +964,14 @@ check: use an egress firewall if untrusted people can edit automations. Because
 private addresses are reachable, anyone who can edit automations can reach
 every service the server can, such as a database admin page or an internal API.
 
-In durable mode `run_workflow` runs the workflow the way Medusa runs a nested
-workflow: if a later node fails for good, the workflow's own compensation (the
-undo of each of its steps) runs automatically, last node first. Nothing needs
-configuring. Notes: each attempt uses its own transaction id
-(`<run id>:<node id>:<attempt>`); events a workflow emits are released when it
-finishes and are not retracted by the rollback; in `simple` mode there is no
-rollback.
+In durable mode `run_workflow` requests cancellation of completed nested
+workflows in reverse order when a later node fails permanently. Only steps
+with compensation handlers can undo their work. Emitted events remain
+delivered. Engine-only workflows and simple mode have no downstream rollback.
 
-`run_workflow` can run any workflow registered in the application. Anyone who
-can edit automations can therefore do anything a workflow can do.
+Treat automation editing as a privileged operation. Workflow policies can
+limit which automations dispatch a workflow and require human approval.
+See [Run Workflow editor](#run-workflow-editor) for details.
 
 ### When a node fails
 
@@ -1170,14 +1215,105 @@ Each discovered workflow is also a node type, `workflow:<workflow id>`. Its
   (`"=..."`) are accepted anywhere because they only have a value at run time.
   A workflow without discovered types is only checked for existing.
 - A workflow that is not registered is rejected as an unknown node type.
-- In durable mode the workflow is undone by its own compensation if a later node
-  fails, as for `run_workflow`. `run_workflow` (by id, with free-form input)
-  stays for workflows you would rather not pick from the list.
+- Both workflow node types check resolved inputs before dispatch. Changing
+  a schema can affect existing automations. Test saved graphs after updates.
+- Durable cancellation depends on the workflow's compensation handlers.
 - `GET /admin/automation-workflows` gives each entry's `node_type`.
 
 `GET /admin/automation-workflows/:id` returns `input` and `output` as JSON
 Schema, with named types under `definitions` (`$ref: "#/definitions/Name"`).
 Field `description`s come from the TSDoc comments.
+
+### Run Workflow editor
+
+Use **Workflow** to search the live catalog by source or category, browse
+presets and star frequent actions. Favorites and recent IDs stay in this
+browser. The editor holds drafts while switching workflows in the open form.
+Only the current configuration is saved with the automation.
+
+**Inputs** supports fixed fields, expressions, previous outputs, record
+selectors and array mappings. Record selectors use the signed-in admin's
+existing access to resource lists. Filter the current page or page through
+results. Country choices come from configured regions. Review all defaults
+before running. The fulfillment preset maps the full quantities on the source
+order. Adjust them for partial fulfillment.
+
+**Output** shows schema samples, pinned output or the selected run. Select
+a field expression to copy it. To return a smaller result, enter a dot path
+and a new name. For example, this node creates customers from previous data
+and returns the first customer's ID.
+
+```json
+{
+  "id": "customer",
+  "name": "Create customer",
+  "type": "run_workflow",
+  "parameters": {
+    "workflow_id": "create-customers",
+    "input": { "customersData": [{ "email": "={{ $json.email }}" }] },
+    "output_fields": { "customer_id": "0.id" }
+  }
+}
+```
+
+**Test → Validate only** posts to
+`/admin/automations/:id/nodes/:nodeId/validate`. It resolves expressions,
+redacts credential values and checks the input when a schema exists. It
+does not dispatch the workflow or test business rules inside its steps.
+Use a sample record, custom JSON, pinned upstream data or a previous input.
+**Execute workflow** runs immediately against the store after confirmation.
+Single-node trials cannot satisfy a human approval or a durable key.
+
+**Settings** includes the following controls.
+
+- `each` takes an array of complete workflow inputs, checks all of them
+  first and runs sequentially. The result is an array. Simple mode may
+  leave earlier changes in place after a later error.
+- `require_approval` requires a durable direct connection from the
+  `approved` port of Human approval. A value in the input cannot grant approval.
+- Durable runs claim each run and node before dispatch and cache encrypted
+  results and compensation data in automation state. An optional non-empty
+  `idempotency_key` also blocks later runs of this automation and node with
+  the same key. Keys persist with the automation, even after cancellation.
+  For an uncertain outcome, check the transaction and affected records before
+  starting another run. A new run without a custom key is a new operation.
+- The engine honors node timeout, retry count, interval and error routing.
+  With `options.retry_backoff` set to `exponential`, the interval doubles
+  from the second retry. Extra delay is capped at 30 seconds and bounded
+  by the attempt timeout. Retry safety is controlled on the server.
+- Durable cancellation only undoes steps that support compensation in
+  nested workflows. Check the node logs for cancellation failures and
+  workflows executed without nested compensation.
+
+#### Registering workflow presets and policies
+
+Register presets on every API and worker process before loading automations.
+The following example requires approval and limits a refund workflow to
+one automation. Replace the placeholder with the actual automation ID.
+
+```ts
+import { registerWorkflowPreset } from "medusa-plugin-automations/nodes"
+
+registerWorkflowPreset("refund-payment-workflow", {
+  label: "Refund payment",
+  category: "Payments",
+  allowedAutomations: ["auto_replace_me"],
+  allowedTrialActors: [],
+  requireApproval: true,
+})
+```
+
+A preset can specify `input`, `output`, `definitions`, `inputProperties` and
+`defaults`. A field can use `"x-resource": "order_id"` to request the order
+picker. Keep defaults free of secrets because the catalog returns them.
+Admin schema overrides take precedence. Only registered workflows appear.
+
+`disabled` blocks execution. `allowedAutomations` limits owners and
+`allowedTrialActors` limits live single-node workflow trials by admin ID.
+Omitted lists impose no additional restrictions. Keep normal admin route
+permissions in place. Only set `retrySafe: true` for operations that can
+safely repeat after an error. A worker crash leaving a pending claim still
+blocks redispatch.
 
 ### Editing the catalog
 

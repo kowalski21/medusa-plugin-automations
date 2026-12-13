@@ -29,6 +29,7 @@ export type AutomationNodeOptions = {
   max_retries?: number
   /** Seconds between attempts. */
   retry_interval?: number
+  retry_backoff?: "fixed" | "exponential"
   /** Seconds before an attempt is failed. */
   timeout_seconds?: number
 }

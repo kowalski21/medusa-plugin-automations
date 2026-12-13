@@ -13,6 +13,7 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
   trigger: AutomationTrigger
   automation: { id: string; name: string }
   /** The id of the run this node belongs to. */
+  node_id?: string
   run_id?: string
   container: MedusaContainer
   /**
@@ -26,7 +27,7 @@ export type NodeExecuteArgs<TParameters = Record<string, any>> = {
    */
   signal?: AbortSignal
   /** Set in durable mode only. `attempt` starts at 1 and grows on retries. */
-  durable?: { run_id: string; node_id: string; attempt: number }
+  durable?: { run_id: string; node_id: string; attempt: number; approved?: boolean }
   /**
    * Evaluates an expression that was left unresolved (see `deferred`), with
    * extra variables such as `$item`. Anything that is not an expression is returned as is.

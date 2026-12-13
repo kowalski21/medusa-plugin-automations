@@ -130,9 +130,12 @@ function outputOf(
   }
   if (node.type === "run_workflow" && typeof node.parameters?.workflow_id === "string") {
     const detail = input.workflowOutputs.get(node.parameters.workflow_id)
-    return detail?.output
-      ? { value: sampleFromSchema(detail.output, detail.definitions), source: "schema" }
-      : NONE
+    const fields = node.parameters.output_fields as Record<string,string> | undefined
+    const sample = detail?.output ? sampleFromSchema(detail.output, detail.definitions) : undefined
+    const value = fields && Object.keys(fields).length ? Object.fromEntries(Object.entries(fields).map(([name,path]) =>
+      [name, typeof path === "string" ? path.split(".").reduce<any>((obj,key)=>obj?.[key], sample) : undefined]
+    )) : sample
+    return value === undefined ? NONE : { value: node.parameters.each ? [value] : value, source:"schema" }
   }
   return NONE
 }

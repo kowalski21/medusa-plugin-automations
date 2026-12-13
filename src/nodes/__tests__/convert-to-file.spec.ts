@@ -107,3 +107,33 @@ describe("workbook helpers", () => {
     expect(cleanSheetName("x".repeat(40))).toHaveLength(31)
   })
 })
+
+describe("pdf_generator", () => {
+  it("stores a private, paginated document with repeated headings and Unicode text", async () => {
+    const container = files()
+    const input = Array.from({ length: 42 }, (_, index) => ({ product: { name: "Café " + index }, qty: index }))
+    const { output } = await getNode("pdf_generator")!.execute({
+      container, input, parameters: {
+        title: "Invoice", issuer: "Accra", text: "Kwame\nOsu", filename: "order.pdf", total: "Total GH₵ 123",
+        columns: [{ field: "product.name", label: "Product" }, { field: "qty", label: "Units", align: "right" }],
+      },
+    } as any)
+    expect(output).toMatchObject({ pages: 2, file: { id: "file_1", filename: "order.pdf", mime_type: "application/pdf" } })
+    const { buffer, options } = container.stored.get("file_1")!
+    expect(options.access).toBe("private")
+    const { PDFParse } = require("pdf-parse")
+    const reader = new PDFParse({ data: buffer })
+    try {
+      const result = await reader.getText()
+      expect(result.pages[0].text).toContain("Café 0")
+      expect(result.pages[1].text).toContain("Product")
+      expect(result.pages[1].text).toContain("Café 41")
+      expect(result.pages[1].text).toContain("Total GH₵ 123")
+    } finally {
+      await reader.destroy()
+    }
+  })
+  it("rejects rows without column mappings before storage", async () => {
+    await expect(getNode("pdf_generator")!.execute({ parameters: { title: "Report", items: orders } } as any)).rejects.toThrow(/columns/)
+  })
+})

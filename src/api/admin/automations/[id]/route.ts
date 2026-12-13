@@ -1,3 +1,4 @@
+import { checkDependencies } from "../../../../runner/child-automation"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -55,6 +56,7 @@ export const POST = async (
   // validate the automation as it will be after the update
   assertValidAutomation({ graph: nextGraph, triggers: nextTriggers, execution_mode: nextMode })
 
+  await checkDependencies(service, nextGraph, existing.id)
   await assertValidErrorHandler(service, body.error_automation_id, existing.id)
 
   // Fields missing from the request are left out entirely: passing them as

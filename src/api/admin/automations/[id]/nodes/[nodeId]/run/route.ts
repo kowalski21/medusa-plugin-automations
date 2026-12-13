@@ -47,10 +47,12 @@ export const POST = async (
     node,
     automation: { id: automation.id, name: automation.name, variables: automation.variables as any },
     container: req.scope,
+    actorId: req.auth_context?.actor_id,
     lastRun: lastRun
       ? { id: lastRun.id, trigger: lastRun.trigger as any, node_runs: items(lastRun) }
       : null,
     input: body.input,
+    validateOnly: body.validate_only,
   })
 
   res.json(result)

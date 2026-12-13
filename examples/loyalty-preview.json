@@ -1,0 +1,267 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "03 · Retention | VIP reward preview",
+  "description": "Run the sample sales batch. Duplicate orders and refunds are excluded. Repeat buyers spending at least GHS 500 qualify. Try manual data {\"threshold\":1000} to see the alternate path. SMS is preview only.",
+  "trigger_type": "manual",
+  "execution_mode": "simple",
+  "variables": {
+    "orders": [
+      {
+        "id": "A1",
+        "customer": "Ama",
+        "amount": 320,
+        "status": "paid"
+      },
+      {
+        "id": "A2",
+        "customer": "Ama",
+        "amount": 285,
+        "status": "paid"
+      },
+      {
+        "id": "A2",
+        "customer": "Ama",
+        "amount": 285,
+        "status": "paid"
+      },
+      {
+        "id": "B1",
+        "customer": "Kojo",
+        "amount": 880,
+        "status": "paid"
+      },
+      {
+        "id": "B2",
+        "customer": "Kojo",
+        "amount": 540,
+        "status": "refunded"
+      },
+      {
+        "id": "C1",
+        "customer": "Esi",
+        "amount": 110,
+        "status": "paid"
+      },
+      {
+        "id": "C2",
+        "customer": "Esi",
+        "amount": 155,
+        "status": "paid"
+      }
+    ]
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "name": "Manual start",
+        "type": "trigger"
+      },
+      {
+        "id": "batch",
+        "name": "Load sales batch",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "orders": "={{ $json.orders || $vars.orders }}",
+            "threshold": "={{ $json.threshold ?? 500 }}"
+          }
+        }
+      },
+      {
+        "id": "rows",
+        "name": "Extract sales",
+        "type": "split_out",
+        "parameters": {
+          "field": "orders"
+        }
+      },
+      {
+        "id": "unique",
+        "name": "Remove duplicates",
+        "type": "remove_duplicates",
+        "parameters": {
+          "fields": [
+            "id"
+          ],
+          "keep": "last"
+        }
+      },
+      {
+        "id": "paid",
+        "name": "Paid orders only",
+        "type": "filter",
+        "parameters": {
+          "condition": "={{ $item.status === 'paid' }}"
+        }
+      },
+      {
+        "id": "spend",
+        "name": "Spend per buyer",
+        "type": "aggregate",
+        "parameters": {
+          "group_by": "customer",
+          "operations": [
+            {
+              "op": "count",
+              "as": "orders"
+            },
+            {
+              "op": "sum",
+              "field": "amount",
+              "as": "spent"
+            }
+          ]
+        }
+      },
+      {
+        "id": "vip",
+        "name": "Repeat buyers",
+        "type": "filter",
+        "parameters": {
+          "condition": "={{ $item.orders >= 2 && $item.spent >= $('Load sales batch').json.threshold }}"
+        }
+      },
+      {
+        "id": "rank",
+        "name": "Rank by spend",
+        "type": "sort",
+        "parameters": {
+          "by": "spent",
+          "order": "desc"
+        }
+      },
+      {
+        "id": "eligible",
+        "name": "Reward available?",
+        "type": "if",
+        "parameters": {
+          "condition": "={{ $json.length > 0 }}"
+        }
+      },
+      {
+        "id": "branch0",
+        "name": "Preview VIP SMS",
+        "type": "send_sms",
+        "parameters": {
+          "to": "+15550100123",
+          "text": "=Hi {{ $json[0].key }}, thanks for shopping with us! Your {{ $json[0].orders }} orders total GHS {{ $json[0].spent }}. Enjoy a 10% reward on your next visit.",
+          "preview_only": true
+        }
+      },
+      {
+        "id": "branch1",
+        "name": "No reward due",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "eligible": 0,
+            "message": "No repeat buyers reached the spending threshold."
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "start",
+        "target": "batch"
+      },
+      {
+        "source": "batch",
+        "target": "rows"
+      },
+      {
+        "source": "rows",
+        "target": "unique"
+      },
+      {
+        "source": "unique",
+        "target": "paid"
+      },
+      {
+        "source": "paid",
+        "target": "spend"
+      },
+      {
+        "source": "spend",
+        "target": "vip"
+      },
+      {
+        "source": "vip",
+        "target": "rank"
+      },
+      {
+        "source": "rank",
+        "target": "eligible"
+      },
+      {
+        "source": "eligible",
+        "target": "branch0",
+        "output": "true"
+      },
+      {
+        "source": "eligible",
+        "target": "branch1",
+        "output": "false"
+      }
+    ]
+  },
+  "layout": {
+    "start": {
+      "x": 0,
+      "y": 0
+    },
+    "batch": {
+      "x": 220,
+      "y": 0
+    },
+    "rows": {
+      "x": 440,
+      "y": 0
+    },
+    "unique": {
+      "x": 660,
+      "y": 0
+    },
+    "paid": {
+      "x": 880,
+      "y": 0
+    },
+    "spend": {
+      "x": 1100,
+      "y": 0
+    },
+    "vip": {
+      "x": 1320,
+      "y": 0
+    },
+    "rank": {
+      "x": 1540,
+      "y": 0
+    },
+    "eligible": {
+      "x": 1760,
+      "y": 0
+    },
+    "branch0": {
+      "x": 1980,
+      "y": -85
+    },
+    "branch1": {
+      "x": 1980,
+      "y": 85
+    }
+  },
+  "notes": [
+    {
+      "id": "sticky:loyalty-preview",
+      "x": 0,
+      "y": -190,
+      "w": 460,
+      "h": 135,
+      "color": "blue",
+      "text": "Run the sample sales batch. Duplicate orders and refunds are excluded. Repeat buyers spending at least GHS 500 qualify. Try manual data {\"threshold\":1000} to see the alternate path. SMS is preview only."
+    }
+  ]
+}

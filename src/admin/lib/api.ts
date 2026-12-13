@@ -120,6 +120,11 @@ export type WorkflowInfo = {
   label: string
   category: string | null
   summary: string | null
+  preset?: boolean
+  defaults?: Record<string, unknown>
+  require_approval?: boolean
+  restricted?: boolean
+  retry_safe?: boolean
   can_rollback: boolean
   typed: boolean
   hidden: boolean
@@ -287,10 +292,10 @@ export type NodeTryResult = {
 /** Runs one node on its own, for real, with the last real (or pinned) input. */
 export const useRunNode = (automationId: string) =>
   useMutation({
-    mutationFn: (args: { nodeId: string; type: string; parameters?: Record<string, unknown> }) =>
-      sdk.client.fetch<NodeTryResult>(`/admin/automations/${automationId}/nodes/${args.nodeId}/run`, {
+    mutationFn: (args: { nodeId: string; type: string; parameters?: Record<string, unknown>; input?: unknown; validate_only?: boolean }) =>
+      sdk.client.fetch<NodeTryResult>(`/admin/automations/${automationId}/nodes/${args.nodeId}/${args.validate_only ? "validate" : "run"}`, {
         method: "POST",
-        body: { type: args.type, parameters: args.parameters },
+        body: { type: args.type, parameters: args.parameters, input: args.input, validate_only: args.validate_only },
       }),
   })
 

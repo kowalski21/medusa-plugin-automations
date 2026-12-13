@@ -152,7 +152,7 @@ const AutomationsPage = () => {
           limit: PAGE_SIZE,
           offset: page * PAGE_SIZE,
           ...(q ? { q } : {}),
-          ...(trigger !== ALL ? { trigger_type: trigger } : {}),
+          ...(trigger === "reusable" ? { reusable:"library" } : trigger !== ALL ? { trigger_type: trigger } : {}),
           ...(status !== ALL ? { status } : {}),
           ...(activity === IN_PROGRESS ? { in_progress: "true" } : {}),
         },
@@ -283,6 +283,7 @@ const AutomationsPage = () => {
             <Select.Trigger><Select.Value placeholder="Trigger" /></Select.Trigger>
             <Select.Content>
               <Select.Item value={ALL}>Any trigger</Select.Item>
+              <Select.Item value="reusable">Reusable library</Select.Item>
               <Select.Item value="manual">Manual</Select.Item>
               <Select.Item value="event">Event</Select.Item>
               <Select.Item value="webhook">Webhook</Select.Item>

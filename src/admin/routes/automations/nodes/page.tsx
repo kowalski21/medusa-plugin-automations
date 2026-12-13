@@ -3,7 +3,7 @@ import { BookOpen, MagnifyingGlass } from "@medusajs/icons"
 import { Badge, Button, Container, FocusModal, Heading, Input, Text } from "@medusajs/ui"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { useNodeTypes, useWorkflowCatalog, type NodeTypeInfo, type WorkflowInfo } from "../../../lib/api"
+import { useNodeTypes, useWorkflowCatalog, useWorkflowDetail, type WorkflowDetail, type NodeTypeInfo, type WorkflowInfo } from "../../../lib/api"
 import { withAutomationQueryClient } from "../../../components/query-provider"
 
 type GuideEntry = { id: string; label: string; description: string; category: string; kind: "node" | "workflow"; typeInfo?: NodeTypeInfo; workflow?: WorkflowInfo }
@@ -18,6 +18,11 @@ const EXAMPLES: Record<string, { setup: string; input: string; output: string }>
   json: { setup: '{\n  "json": { "kind": "welcome", "email": "={{ $json.email }}", "enabled": true }\n}', input: '{ "email": "ava@example.com" }', output: '{ "kind": "welcome", "email": "ava@example.com", "enabled": true }' },
   query: { setup: '{\n  "entity": "customer",\n  "fields": ["id", "email", "first_name"],\n  "filters": { "email": "={{ $json.email }}" },\n  "limit": 1\n}', input: '{ "email": "ava@example.com" }', output: '{ "customers": [{ "id": "cus_123", "email": "ava@example.com", "first_name": "Ava" }] }' },
   if: { setup: '{ "condition": "={{ $json.order.total > 100 }}" }', input: '{ "order": { "total": 125 } }', output: 'Routes to the true output. The false output is not run.' },
+  pdf_generator: {
+    setup: '{ "title": "Invoice", "reference": "={{ $json.order_number }}", "items": "={{ $json.items }}", "columns": [{"field":"title","label":"Item"},{"field":"quantity","label":"Qty","align":"right"}], "total": "=Total: {{ $json.amount }}", "filename": "invoice.pdf" }',
+    input: '{ "order_number": "INV-104", "items": [{"title":"Coffee","quantity":2}], "amount": "GHS 120" }',
+    output: "A private invoice.pdf in the File Module. Use $json.file.id in the next step.",
+  },
   summarize: { setup: '{ "group_by": ["channel", "currency"], "operations": [{"op":"sum","field":"total","as":"sales"}] }', input: '[{"channel":"web","currency":"GHS","total":40},{"channel":"web","currency":"GHS","total":20}]', output: '[{"channel":"web","currency":"GHS","sales":60}]' },
   validate_data: { setup: '{ "rules": [{"field":"qty","kind":"integer","min":0}] }', input: '[{"qty":3},{"qty":-1}]', output: '{"valid":[{"qty":3}],"invalid":[{"index":1,"item":{"qty":-1},"errors":["qty: minimum 0"]}]}' },
   rename_fields: { setup: '{ "mappings": [{"from":"Product Code","to":"sku"}] }', input: '[{"Product Code":"A1","qty":2}]', output: '[{"sku":"A1","qty":2}]' },
@@ -70,7 +75,7 @@ function NodeFlowDiagram({ entry, input, output }: { entry: GuideEntry; input: s
 function NodeGuideModal({ entry, onClose }: { entry: GuideEntry | null; onClose: () => void }) {
   const sample = entry?.typeInfo ? EXAMPLES[entry.typeInfo.type] : undefined
   const parameters = entry?.typeInfo?.parameters
-  const workflow = entry?.workflow
+  const workflow = useWorkflowDetail(entry?.workflow?.id).data?.workflow
   const explanation = entry?.description || "This node performs one step in an automation and passes its result to connected nodes."
   const inputExample = sample?.input ?? (entry?.kind === "workflow" ? prettySchema(workflow?.input ?? { example: "Supply the workflow's required input fields." }) : '{\n  "example": "Incoming JSON from the trigger or previous node"\n}')
   const outputExample = sample?.output ?? (entry?.kind === "workflow" ? "Workflow result is passed to the next connected node." : `Data continues through output: ${(entry?.typeInfo?.outputs ?? ["main"]).join(", ")}.`)
@@ -94,7 +99,7 @@ function NodeGuideModal({ entry, onClose }: { entry: GuideEntry | null; onClose:
   )
 }
 
-function GuideTabs({ entry, sample, parameters, workflow, explanation }: { entry: GuideEntry | null; sample?: { setup: string; input: string; output: string }; parameters?: Record<string, any> | null; workflow?: WorkflowInfo; explanation: string }) {
+function GuideTabs({ entry, sample, parameters, workflow, explanation }: { entry: GuideEntry | null; sample?: { setup: string; input: string; output: string }; parameters?: Record<string, any> | null; workflow?: WorkflowDetail; explanation: string }) {
   const [tab, setTab] = useState("example")
   const exampleSetup = sample?.setup ?? (entry?.kind === "workflow" ? prettySchema(workflow ? { input: workflow.node_type, required_modules: workflow.required_modules } : null) : prettySchema(parameters))
   const input = sample?.input ?? (entry?.kind === "workflow" ? "{\n  \"example\": \"Provide the fields required by this workflow.\"\n}" : "{}")

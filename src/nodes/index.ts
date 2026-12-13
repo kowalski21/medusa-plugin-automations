@@ -1,3 +1,4 @@
+import { pdfGeneratorNode } from "./builtin/pdf-generator"
 import { summarizeNode, validateDataNode, renameFieldsNode, aggregateNode, compareDatasetsNode, filterNode, limitNode, removeDuplicatesNode, sortNode, splitOutNode } from "./builtin/data"
 import { cryptoNode } from "./builtin/crypto"
 import { extractFromFileNode } from "./builtin/extract-from-file"
@@ -35,6 +36,7 @@ import { loopNode } from "./builtin/loop"
 import { mergeNode } from "./builtin/merge"
 import { metadataNode } from "./builtin/metadata"
 import { queryDataNode } from "./builtin/query-data"
+import { returnDataNode } from "./builtin/return-data"
 import { runAutomationNode } from "./builtin/run-automation"
 import { runWorkflowNode } from "./builtin/run-workflow"
 import { respondToWebhookNode } from "./builtin/respond-to-webhook"
@@ -101,6 +103,7 @@ registerNode(agentApplyActions)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)
+registerNode(returnDataNode)
 registerNode(filterNode)
 registerNode(sortNode)
 registerNode(limitNode)
@@ -128,6 +131,7 @@ registerNode(postgresQueryNode)
 registerNode(postgresBackupNode)
 registerNode(fileUploadNode)
 registerNode(convertToFileNode)
+registerNode(pdfGeneratorNode)
 registerNode(uploadedFileNode)
 registerNode(uploadedFilesNode)
 registerNode(uploadedPdfNode)
@@ -139,3 +143,4 @@ registerNode(noOpNode)
 
 export * from "./registry"
 export * from "./outputs"
+export { registerWorkflowPreset, type WorkflowPreset } from "../discovery/workflow-presets"

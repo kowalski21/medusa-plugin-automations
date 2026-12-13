@@ -60,6 +60,11 @@ export default defineMiddlewares({
     },
     {
       method: ["POST"],
+      matcher: "/admin/automations/:id/nodes/:nodeId/validate",
+      middlewares: [validateAndTransformBody(AdminRunNode)],
+    },
+    {
+      method: ["POST"],
       matcher: "/admin/automations/:id/nodes/:nodeId/run",
       middlewares: [validateAndTransformBody(AdminRunNode)],
     },

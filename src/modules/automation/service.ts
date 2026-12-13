@@ -1,3 +1,5 @@
+import type { AutomationGraph } from "../../types"
+import { assertCaller, checkValue } from "../../automation-contract"
 import { Context } from "@medusajs/framework/types"
 import { InjectTransactionManager, MedusaContext, MedusaError, MedusaService } from "@medusajs/framework/utils"
 import Automation from "./models/automation"
@@ -102,7 +104,7 @@ class AutomationModuleService extends MedusaService({
     })
   }
 
-  async prepareRun(id: string, trigger: any, startKey?: string, resumeFromRunId?: string) {
+  async prepareRun(id: string, trigger: any, startKey?: string, resumeFromRunId?: string, requestedVersion?: number) {
     return this.withAutomationLock(id, async (automation, context) => {
       if (startKey) {
         const [existing] = await this.listAutomationRuns({ start_key: startKey }, { take: 1 }, context)
@@ -110,11 +112,18 @@ class AutomationModuleService extends MedusaService({
       }
       // A run is reserved against the graph version it started on, so that version has to be stored. An automation made before
       // versions were kept has none: its current graph is that version, so it is saved now.
-      const [snapshot] = await this.listAutomationVersions({ automation_id: id, version: automation.version }, { take: 1 }, context)
-      if (!snapshot) await this.createAutomationVersions({ automation_id: id, version: automation.version, graph: automation.graph }, context)
+      const version = requestedVersion ?? automation.version
+      if(!Number.isInteger(version)||version<1||version>automation.version)throw new Error("Invalid automation version")
+      const [snapshot] = await this.listAutomationVersions({ automation_id: id, version }, { take: 1 }, context)
+      if (!snapshot && version!==automation.version)throw new Error("Pinned automation version is unavailable")
+      if(trigger.type==="automation"){
+        assertCaller(automation.graph,trigger.parent?.automation_id)
+        checkValue((snapshot?.graph ?? automation.graph) as AutomationGraph,"input",trigger.data)
+      }
+      if (!snapshot) await this.createAutomationVersions({ automation_id: id, version, graph: automation.graph }, context)
       return this.createAutomationRuns({
         automation_id: id, status: "running", execution_mode: automation.execution_mode,
-        version: automation.version, trigger, node_runs: { items: [] },
+        version, trigger, node_runs: { items: [] },
         start_key: startKey ?? null, start_pending: true, start_retry_at: new Date(),
         resume_from_run_id: resumeFromRunId ?? null,
       }, context)

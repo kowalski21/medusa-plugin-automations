@@ -1,0 +1,99 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "06 · Operations | Dispatch briefing",
+  "description": "Run without input. This parent calls the live dispatch snapshot for the latest five orders. Open Shift briefing to see the returned data, or follow Child runs to inspect the snapshot. Sample data is labeled.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "name": "Manual start"
+      },
+      {
+        "id": "settings",
+        "type": "set",
+        "name": "Choose report size",
+        "parameters": {
+          "values": {
+            "orders_to_review": 5
+          }
+        }
+      },
+      {
+        "id": "snapshot",
+        "type": "run_automation",
+        "name": "Run dispatch snapshot",
+        "parameters": {
+          "automation_id": "auto_01M9NZA1R8798YKF8P9X9W48E3",
+          "version": 3,
+          "wait": true,
+          "input": {
+            "limit": "={{ $json.orders_to_review }}"
+          }
+        }
+      },
+      {
+        "id": "brief",
+        "type": "set",
+        "name": "Shift briefing",
+        "parameters": {
+          "values": {
+            "source": "={{ $json.source }}",
+            "as_of": "={{ $json.checked_at }}",
+            "reviewed": "={{ $json.reviewed }}",
+            "ready_count": "={{ $json.paid_awaiting_fulfillment.length }}",
+            "orders_to_pack": "={{ $json.paid_awaiting_fulfillment }}",
+            "next_step": "={{ $json.paid_awaiting_fulfillment.length ? 'Review the paid orders listed for packing' : 'No paid orders awaiting fulfillment in this batch' }}"
+          }
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "start",
+        "target": "settings"
+      },
+      {
+        "source": "settings",
+        "target": "snapshot"
+      },
+      {
+        "source": "snapshot",
+        "target": "brief"
+      }
+    ]
+  },
+  "trigger_type": "manual",
+  "execution_mode": "simple",
+  "variables": {},
+  "layout": {
+    "start": {
+      "x": 0,
+      "y": 0
+    },
+    "settings": {
+      "x": 235,
+      "y": 0
+    },
+    "snapshot": {
+      "x": 470,
+      "y": 0
+    },
+    "brief": {
+      "x": 705,
+      "y": 0
+    }
+  },
+  "notes": [
+    {
+      "id": "sticky:briefing",
+      "x": 0,
+      "y": -185,
+      "w": 510,
+      "h": 135,
+      "text": "Run without input. This parent calls the live dispatch snapshot for the latest five orders. Open Shift briefing to see the returned data, or follow Child runs to inspect the snapshot. Sample data is labeled.",
+      "color": "blue"
+    }
+  ]
+}

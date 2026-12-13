@@ -114,19 +114,12 @@ medusaIntegrationTestRunner({
 
       it("refuses an automation that runs itself", async () => {
         const self = await create({ name: "Self" })
-        await api.post(
-          `/admin/automations/${self.id}`,
-          {
-            graph: {
-              nodes: [trigger, { id: "r", name: "Call", type: "run_automation", parameters: { automation_id: self.id } }],
-              connections: [{ source: "t", target: "r" }],
-            },
-          },
-          adminHeaders
-        )
-        const result = await run(self.id)
-        expect(result.status).toBe("failed")
-        expect(result.error).toMatch(/cannot run itself/)
+        const response=await api.post(`/admin/automations/${self.id}`, {graph:{
+          nodes:[trigger,{id:"r",name:"Call",type:"run_automation",parameters:{automation_id:self.id}}],
+          connections:[{source:"t",target:"r"}],
+        }}, adminHeaders).catch(e=>e.response)
+        expect(response.status).toBe(400)
+        expect(response.data.message).toMatch(/Circular/)
       })
 
       it("stops a loop between two automations", async () => {
@@ -137,17 +130,37 @@ medusaIntegrationTestRunner({
           connections: [{ source: "t", target: "r" }],
         })
         await api.post(`/admin/automations/${a.id}`, { graph: calls(b.id) }, adminHeaders)
-        await api.post(`/admin/automations/${b.id}`, { graph: calls(a.id) }, adminHeaders)
-        const result = await run(a.id)
-        expect(result.status).toBe("failed")
-        expect(result.error).toMatch(/already running in this chain/)
+        const response=await api.post(`/admin/automations/${b.id}`, { graph: calls(a.id) }, adminHeaders).catch(e=>e.response)
+        expect(response.status).toBe(400)
+        expect(response.data.message).toMatch(/Circular/)
       })
 
-      it("fails when the automation does not exist", async () => {
-        const parent = await makeParent("auto_missing")
-        const result = await run(parent.id)
-        expect(result.status).toBe("failed")
-        expect(result.error).toMatch(/does not exist/)
+      it("refuses missing automations before saving", async () => {
+        await expect(makeParent("auto_missing")).rejects.toMatchObject({response:{status:400}})
+      })
+
+      it.each(["simple","durable"])("uses the pinned %s graph and tracks both runs", async execution_mode => {
+        const schema={type:"object",properties:{n:{type:"integer"}},required:["n"]}
+        const graph={
+          nodes:[{...trigger,parameters:{contract:{reusable:true,input:schema,output:schema}}},
+            {id:"return",name:"Answer",type:"return_data",parameters:{value:{n:"={{ $json.n * 2 }}"}}}],
+          connections:[{source:"t",target:"return"}]
+        }
+        const child=await create({execution_mode,graph})
+        const parent=await makeParent(child.id,{version:1,input:{n:"={{ $json.n }}"}})
+        const trial=await api.post(`/admin/automations/${parent.id}/nodes/r/validate`,{input:{n:3}},adminHeaders)
+        expect(trial.data.node_run.output.input).toEqual({n:3})
+        expect(await service().listAutomationRuns({automation_id:child.id})).toHaveLength(0)
+        graph.nodes[1].parameters!.value={n:"={{ $json.n * 3 }}"}
+        await api.post(`/admin/automations/${child.id}`,{graph},adminHeaders)
+        const result=await run(parent.id,{n:4})
+        expect(result.error).toBeFalsy()
+        expect((await nodeRuns(result.id)).find(n=>n.node_id==="r").output).toEqual({n:8})
+        const history=await api.get(`/admin/automations/${parent.id}/relations?run=${result.id}`,adminHeaders)
+        expect(history.data.children).toMatchObject([{automation_id:child.id,version:1,status:"success"}])
+        graph.nodes[0].parameters!.contract!.reusable=false
+        await api.post(`/admin/automations/${child.id}`,{graph},adminHeaders)
+        expect((await run(parent.id,{n:4})).error).toMatch(/private/)
       })
 
       it("works from a durable parent", async () => {

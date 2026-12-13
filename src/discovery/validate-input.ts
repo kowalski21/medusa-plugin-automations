@@ -14,7 +14,7 @@ function matchesType(type: string, value: unknown): boolean {
       return typeof value === "string"
     case "number":
     case "integer":
-      return typeof value === "number" && Number.isFinite(value)
+      return (type !== "integer" || Number.isInteger(value)) && typeof value === "number" && Number.isFinite(value)
     case "boolean":
       return typeof value === "boolean"
     case "null":
@@ -41,21 +41,22 @@ export function validateAgainstSchema(
   schema: JsonSchema,
   definitions: Record<string, JsonSchema>,
   path = "input",
-  depth = 0
+  depth = 0,
+  resolved = false
 ): string[] {
-  if (depth > MAX_DEPTH || isExpression(value)) {
+  if (depth > MAX_DEPTH || (!resolved && isExpression(value))) {
     return []
   }
 
   if (typeof schema.$ref === "string") {
     const target = definitions[schema.$ref.replace("#/definitions/", "")]
-    return target ? validateAgainstSchema(value, target, definitions, path, depth + 1) : []
+    return target ? validateAgainstSchema(value, target, definitions, path, depth + 1, resolved) : []
   }
 
   if (Array.isArray(schema.anyOf)) {
     const options = schema.anyOf as JsonSchema[]
     const failures = options.map((option) =>
-      validateAgainstSchema(value, option, definitions, path, depth + 1)
+      validateAgainstSchema(value, option, definitions, path, depth + 1, resolved)
     )
     if (failures.some((errors) => errors.length === 0)) {
       return []
@@ -65,7 +66,7 @@ export function validateAgainstSchema(
       return [`${path}: expected ${options.map((option) => option.type).join(" or ")}`]
     }
     // when one option is the right kind of value, its errors are the useful ones
-    const closest = failures.find((errors, index) => {
+    const closest = failures.find((_, index) => {
       const type = options[index].type
       return typeof type === "string" && matchesType(type, value) && type !== "null"
     })
@@ -87,16 +88,22 @@ export function validateAgainstSchema(
   }
 
   const errors: string[] = []
+  if (typeof value === "string" && typeof schema.minLength === "number" && value.length < schema.minLength) errors.push(`${path}: minimum length is ${schema.minLength}`)
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum) errors.push(`${path}: minimum is ${schema.minimum}`)
+    if (typeof schema.maximum === "number" && value > schema.maximum) errors.push(`${path}: maximum is ${schema.maximum}`)
+  }
+  if (Array.isArray(value) && typeof schema.minItems === "number" && value.length < schema.minItems) errors.push(`${path}: expected at least ${schema.minItems} items`)
 
   if (Array.isArray(value) && schema.items) {
     if (Array.isArray(schema.items)) {
       ;(schema.items as JsonSchema[]).forEach((item, index) =>
-        errors.push(...validateAgainstSchema(value[index], item, definitions, `${path}[${index}]`, depth + 1))
+        errors.push(...validateAgainstSchema(value[index], item, definitions, `${path}[${index}]`, depth + 1, resolved))
       )
     } else {
       value.forEach((item, index) =>
         errors.push(
-          ...validateAgainstSchema(item, schema.items as JsonSchema, definitions, `${path}[${index}]`, depth + 1)
+          ...validateAgainstSchema(item, schema.items as JsonSchema, definitions, `${path}[${index}]`, depth + 1, resolved)
         )
       )
     }
@@ -117,17 +124,17 @@ export function validateAgainstSchema(
           continue
         }
         if (!(name in properties)) {
-          if (schema.additionalProperties === undefined) {
+          if (schema.additionalProperties === undefined || schema.additionalProperties === false) {
             errors.push(`${path}.${name}: is not a known field`)
           }
           continue
         }
-        errors.push(...validateAgainstSchema(item, properties[name], definitions, `${path}.${name}`, depth + 1))
+        errors.push(...validateAgainstSchema(item, properties[name], definitions, `${path}.${name}`, depth + 1, resolved))
       }
     } else if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
       for (const [name, item] of Object.entries(value)) {
         errors.push(
-          ...validateAgainstSchema(item, schema.additionalProperties as JsonSchema, definitions, `${path}.${name}`, depth + 1)
+          ...validateAgainstSchema(item, schema.additionalProperties as JsonSchema, definitions, `${path}.${name}`, depth + 1, resolved)
         )
       }
     }

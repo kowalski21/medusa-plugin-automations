@@ -1,0 +1,213 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "05 · Orders | Live dispatch snapshot",
+  "description": "Run without input. Open Dispatch summary to see the latest 10 orders, payment and fulfillment statuses, and which paid orders still need fulfillment. Uses labeled samples when the store is empty. Read-only.",
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger",
+        "name": "Manual start",
+        "parameters": {
+          "contract": {
+            "reusable": true,
+            "input": {
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer",
+                  "enum": [
+                    3,
+                    5,
+                    10
+                  ]
+                }
+              }
+            },
+            "output": {
+              "type": "object",
+              "required": [
+                "source",
+                "checked_at",
+                "total_orders",
+                "reviewed",
+                "paid_awaiting_fulfillment",
+                "latest_orders"
+              ],
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "checked_at": {
+                  "type": "string"
+                },
+                "total_orders": {
+                  "type": "integer"
+                },
+                "reviewed": {
+                  "type": "integer"
+                },
+                "paid_awaiting_fulfillment": {
+                  "type": "array",
+                  "items": {}
+                },
+                "latest_orders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "orders",
+        "type": "run_workflow",
+        "name": "Fetch latest orders",
+        "parameters": {
+          "workflow_id": "get-orders-list",
+          "input": {
+            "fields": [
+              "id",
+              "display_id",
+              "status",
+              "created_at",
+              "currency_code",
+              "total"
+            ],
+            "variables": {
+              "skip": 0,
+              "take": "={{ $json.limit || 10 }}",
+              "order": {
+                "created_at": "DESC"
+              }
+            }
+          },
+          "output_fields": {
+            "orders": "rows",
+            "total_orders": "metadata.count"
+          }
+        }
+      },
+      {
+        "id": "source",
+        "type": "set",
+        "name": "Use samples only if empty",
+        "parameters": {
+          "values": {
+            "source": "={{ $json.orders.length ? 'Live orders' : 'Sample data — store has no orders' }}",
+            "total_orders": "={{ $json.total_orders }}",
+            "orders": "={{ $json.orders.length ? $json.orders : $vars.samples }}"
+          }
+        }
+      },
+      {
+        "id": "summary",
+        "type": "set",
+        "name": "Dispatch summary",
+        "parameters": {
+          "values": {
+            "source": "={{ $json.source }}",
+            "checked_at": "={{ $now }}",
+            "total_orders": "={{ $json.total_orders }}",
+            "reviewed": "={{ $json.orders.length }}",
+            "paid_awaiting_fulfillment": "={{ $json.orders.filter(o => o.payment_status === 'captured' && o.fulfillment_status === 'not_fulfilled' && o.status !== 'canceled').map(o => o.display_id) }}",
+            "latest_orders": "={{ $json.orders.map(o => ({ order: o.display_id, status: o.status, payment: o.payment_status, fulfillment: o.fulfillment_status, total: o.total, currency: o.currency_code })) }}"
+          }
+        }
+      },
+      {
+        "id": "return",
+        "type": "return_data",
+        "name": "Return snapshot",
+        "parameters": {
+          "value": "={{ $json }}"
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "start",
+        "target": "orders"
+      },
+      {
+        "source": "orders",
+        "target": "source"
+      },
+      {
+        "source": "source",
+        "target": "summary"
+      },
+      {
+        "source": "summary",
+        "target": "return"
+      }
+    ]
+  },
+  "variables": {
+    "samples": [
+      {
+        "display_id": "DEMO-101",
+        "status": "pending",
+        "payment_status": "captured",
+        "fulfillment_status": "not_fulfilled",
+        "currency_code": "ghs",
+        "total": 320
+      },
+      {
+        "display_id": "DEMO-102",
+        "status": "pending",
+        "payment_status": "authorized",
+        "fulfillment_status": "not_fulfilled",
+        "currency_code": "ghs",
+        "total": 150
+      },
+      {
+        "display_id": "DEMO-103",
+        "status": "completed",
+        "payment_status": "captured",
+        "fulfillment_status": "delivered",
+        "currency_code": "ghs",
+        "total": 485
+      }
+    ]
+  },
+  "layout": {
+    "start": {
+      "x": 0,
+      "y": 0
+    },
+    "orders": {
+      "x": 235,
+      "y": 0
+    },
+    "source": {
+      "x": 470,
+      "y": 0
+    },
+    "summary": {
+      "x": 705,
+      "y": 0
+    },
+    "return": {
+      "x": 940,
+      "y": 0
+    }
+  },
+  "notes": [
+    {
+      "id": "sticky:orders",
+      "x": 0,
+      "y": -185,
+      "w": 470,
+      "h": 135,
+      "text": "Run without input. Open Dispatch summary to see the latest 10 orders, payment and fulfillment statuses, and which paid orders still need fulfillment. Uses labeled samples when the store is empty. Read-only.",
+      "color": "blue"
+    }
+  ],
+  "trigger_type": "manual",
+  "execution_mode": "simple"
+}

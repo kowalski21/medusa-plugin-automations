@@ -4,12 +4,13 @@ import type { AutomationGraph, AutomationNode, AutomationTrigger, NodeRun } from
 import { useWorkflowDetail, useWorkflowOutputs, type JsonSchema, type NodeTypeInfo } from "../../lib/api"
 import { buildScope } from "../../lib/expression-scope"
 import { ExpressionScopeContext } from "./expression-input"
-import { AutomationPicker } from "./automation-picker"
+import { ChildPanel, ContractEditor } from "./child-panel"
+import { contractOf } from "../../../automation-contract"
 import { NodeData } from "./node-data"
 import { ErrorAlert } from "./error-alert"
-import { SchemaForm } from "./schema-form"
-import { SchemaOutline } from "./schema-outline"
-import { WorkflowPicker } from "./workflow-picker"
+import { WorkflowFields, Mapping } from "./workflow-mapping"
+import { Field, SchemaForm } from "./schema-form"
+import { WorkflowPanel, type WorkflowTab } from "./workflow-panel"
 
 type Props = {
   node: AutomationNode
@@ -170,10 +171,8 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
 
   // the generic "Run workflow" node picks its workflow from a list, then shows that workflow's input
   const isRunWorkflow = node.type === "run_workflow"
-  const chosenId = isRunWorkflow && typeof node.parameters?.workflow_id === "string" ? (node.parameters.workflow_id as string) : undefined
-  const chosen = useWorkflowDetail(chosenId)
-  const chosenInput = (node.parameters as Record<string, unknown> | undefined)?.input
-  const inputIsObject = chosenInput === undefined || (typeof chosenInput === "object" && chosenInput !== null && !Array.isArray(chosenInput))
+  const [tab,setTab] = useState<WorkflowTab>("Workflow")
+  const settingsVisible = (!isRunWorkflow && node.type !== "run_automation") || mode === "json" || tab === "Settings"
 
   const isRunAutomation = node.type === "run_automation"
   const typeInfo = nodeInfo.get(node.type)
@@ -225,13 +224,13 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
   )
 
   const showForm = mode === "form" && schema
-  const options = (node.options ?? {}) as Record<string, number | undefined>
+  const options = node.options ?? {}
 
   const setOption = (key: string, raw: string) => {
-    const next = { ...options }
+    const next: Record<string, string | number | undefined> = { ...options }
     if (raw === "") delete next[key]
     else next[key] = Number(raw)
-    onChange({ options: Object.keys(next).length ? next : undefined })
+    onChange({ options: Object.keys(next).length ? next as AutomationNode["options"] : undefined })
   }
 
   return (
@@ -248,6 +247,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
       </div>
 
       {node.type === "trigger" && triggerPanel}
+      {node.type==="trigger" && <ContractEditor id={automationId} graph={graph} onChange={contract=>onChange({parameters:{...node.parameters,contract}})}/>}
 
       {ports.map((port) => {
         const attached = graph.attachments?.filter((wire) => wire.target === node.id && wire.port === port.id) ?? []
@@ -309,56 +309,20 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
                 Use <code>input</code> for the current value and <code>items</code> for the full input array. Return JSON-serialisable data. Runs in an isolated runtime with a 1 second limit.
               </Text>
             </div>
+          ) : node.type==="return_data" && mode==="form" ? (
+            <WorkflowFields.Provider value>
+              <Field label="Return value" schema={contractOf(graph).output??{}} definitions={{}} value={node.parameters?.value} onChange={value=>onChange({parameters:{value}})}/>
+              <Mapping field="value" array={contractOf(graph).output?.type==="array"} onChange={value=>onChange({parameters:{value}})}/>
+              <Button type="button" size="small" variant="secondary" onClick={()=>onChange({parameters:{}})}>Return incoming data</Button>
+            </WorkflowFields.Provider>
           ) : isRunWorkflow && mode === "form" ? (
-            <>
-              <WorkflowPicker
-                value={chosenId}
-                onChange={(id) =>
-                  // a different workflow has different fields, so its input starts empty
-                  onChange({ parameters: { ...(node.parameters ?? {}), workflow_id: id, input: id === chosenId ? chosenInput : undefined } })
-                }
-              />
-              {chosenId && chosen.isLoading && <Text size="xsmall" className="text-ui-fg-subtle">Loading the workflow…</Text>}
-              {chosenId && chosen.data && (
-                <>
-                  {chosen.data.workflow.summary && (
-                    <Text size="xsmall" className="text-ui-fg-subtle">{chosen.data.workflow.summary}</Text>
-                  )}
-                  <Label size="small" weight="plus">Input</Label>
-                  {chosen.data.workflow.input && inputIsObject ? (
-                    <SchemaForm
-                      key={`${node.id}:${chosenId}`}
-                      schema={chosen.data.workflow.input}
-                      definitions={chosen.data.workflow.definitions}
-                      value={(chosenInput as Record<string, unknown> | undefined) ?? {}}
-                      onChange={(input) => onChange({ parameters: { ...(node.parameters ?? {}), input } })}
-                    />
-                  ) : (
-                    <Text size="xsmall" className="text-ui-fg-subtle">
-                      {inputIsObject ? "This workflow has no known input type." : "The input is an expression."} Edit it as JSON.
-                    </Text>
-                  )}
-                  <Label size="small" weight="plus">Output</Label>
-                  <SchemaOutline schema={chosen.data.workflow.output} definitions={chosen.data.workflow.definitions} />
-                </>
-              )}
-            </>
+            <WorkflowPanel key={node.id} node={node} tab={tab} setTab={setTab} durable={durable}
+              last={run?.node_runs?.items.filter(n=>n.node_id===node.id).pop()}
+              change={parameters=>onChange({parameters})}/>
           ) : isRunAutomation && showForm ? (
-            <>
-              <AutomationPicker
-                value={childId}
-                excludeId={automationId}
-                onChange={(id) => onChange({ parameters: { ...(node.parameters ?? {}), automation_id: id } })}
-              />
-              <SchemaForm
-                key={node.id}
-                // the automation itself is chosen above
-                schema={{ ...schema!, properties: Object.fromEntries(Object.entries((schema!.properties ?? {}) as Record<string, JsonSchema>).filter(([k]) => k !== "automation_id")), required: [] }}
-                definitions={definitions}
-                value={Object.fromEntries(Object.entries(node.parameters ?? {}).filter(([k]) => k !== "automation_id"))}
-                onChange={(rest) => onChange({ parameters: { ...(childId ? { automation_id: childId } : {}), ...rest } })}
-              />
-            </>
+            <ChildPanel node={node} owner={automationId} tab={tab} setTab={setTab}
+              last={run?.node_runs?.items.filter(n=>n.node_id===node.id).pop()}
+              change={parameters=>onChange({parameters})}/>
           ) : showForm && !isRunWorkflow ? (
             <SchemaForm
               // a new node or a loaded schema starts the form fresh
@@ -382,8 +346,9 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         </div>
       )}
 
-      {!isAttachment && node.type !== "trigger" && automationId && !nodeInfo.get(node.type)?.durable_only && (nodeInfo.get(node.type)?.outputs?.length ?? 1) <= 1 && !nodeInfo.get(node.type)?.outputs_from && (
+      {((!isRunWorkflow && !isRunAutomation) || (tab==="Test" && mode==="form")) && !isAttachment && node.type !== "trigger" && automationId && !nodeInfo.get(node.type)?.durable_only && (nodeInfo.get(node.type)?.outputs?.length ?? 1) <= 1 && !nodeInfo.get(node.type)?.outputs_from && (
         <NodeData
+          key={node.id+String(childId??node.parameters?.workflow_id??"")}
           node={node}
           automationId={automationId}
           lastOutput={run?.node_runs?.items.filter((n) => n.node_id === node.id).pop()}
@@ -391,7 +356,7 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         />
       )}
 
-      {!isAttachment && !["trigger", "loop", "loop_end"].includes(node.type) && (
+      {settingsVisible && !isAttachment && !["trigger", "loop", "loop_end","return_data"].includes(node.type) && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <Label size="small" weight="plus">If this node fails</Label>
           <select
@@ -413,9 +378,16 @@ export function NodeEditor({ node, graph, run, variables, nodeInfo, durable, pro
         </div>
       )}
 
-      {!isAttachment && durable && node.type !== "trigger" && (
+      {settingsVisible && !isAttachment && durable && node.type !== "trigger" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <Label size="small" weight="plus">Options (durable)</Label>
+          {isRunWorkflow && <label className="text-xs">Retry delay
+            <select className="ml-2 bg-ui-bg-field" value={node.options?.retry_backoff ?? "fixed"}
+              onChange={e=>onChange({options:{...node.options,retry_backoff:e.target.value as "fixed"|"exponential"}})}>
+              <option value="fixed">Fixed</option>
+              <option value="exponential">Exponential (up to 30s extra)</option>
+            </select>
+          </label>}
           {OPTIONS.map((o) => (
             <div key={o.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <Text size="small" style={{ width: 130 }}>{o.label}</Text>

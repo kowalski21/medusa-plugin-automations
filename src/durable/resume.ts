@@ -54,7 +54,7 @@ export async function resumeWaitingRun(
       value: true,
       patch: {
         status: "running", waiting_until: null, wait_key: null, reminder_at: null,
-        ...(resolved.error ? { error: resolved.error } : { result_data: seal(container, { output }) }),
+        ...(resolved.error ? { error: resolved.error } : items.some(item=>item.node_type==="return_data" && item.status==="success") ? {} : { result_data: seal(container, { output }) }),
         resume_command: seal(container, command), resume_retry_at: new Date(),
         node_runs: { items: items.map((item) => {
           if (item !== waiting) return item

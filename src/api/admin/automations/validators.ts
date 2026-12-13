@@ -9,6 +9,7 @@ const AutomationNode = z.object({
   options: z
     .object({
       max_retries: z.number().int().min(0).max(10).optional(),
+      retry_backoff: z.enum(["fixed", "exponential"]).optional(),
       retry_interval: z.number().int().min(1).max(3600).optional(),
       timeout_seconds: z.number().int().min(1).max(3600).optional(),
     })
@@ -88,6 +89,7 @@ export const AdminRunAutomation = z.object({
 
 export type AdminRunNodeType = z.infer<typeof AdminRunNode>
 export const AdminRunNode = z.object({
+  validate_only: z.boolean().optional(),
   /** For a node that is not saved yet. */
   type: z.string().min(1).optional(),
   /** Unsaved settings to try instead of the saved ones. */

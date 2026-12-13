@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises"
+import { checkValue } from "../automation-contract"
 import { stateId } from "../nodes/builtin/state"
 import { attachmentRunner } from "../runner/attachments"
 import {
@@ -157,6 +159,11 @@ async function recordNodeRun(
         and status = 'waiting' and waiting_until > clock_timestamp() and id <> ?`, [patch.wait_key, runId])
     }
     const items = [...((run.node_runs as { items?: NodeRun[] })?.items ?? [])]
+    const prior = items.find(item=>item.node_type==="return_data" && item.status==="success")
+    if(prior && patch.result_data){
+      if(entry.node_type==="return_data" && prior.node_id!==entry.node_id)throw new Error("Multiple Return Data nodes ran. Use mutually exclusive branches.")
+      if(entry.node_type!=="return_data")delete patch.result_data
+    }
     const index = items.findIndex((item) => item.node_id === entry.node_id)
     if (index === -1) items.push(entry)
     else items[index] = entry
@@ -203,7 +210,7 @@ function buildNodeStep(
     {
       name: stepName,
       maxRetries,
-      retryInterval: options.retry_interval,
+      retryInterval: options.retry_interval ?? (options.retry_backoff === "exponential" ? 1 : undefined),
       timeout: options.timeout_seconds,
       async: Boolean(definition.suspend) || node.type === "loop",
     },
@@ -211,6 +218,13 @@ function buildNodeStep(
       const service: AutomationModuleService =
         container.resolve(AUTOMATION_MODULE)
       const { run, ups } = data
+
+      // Medusa schedules the base delay. Bound the extra time inside an
+      // attempt and recheck cancellation before doing any work.
+      if (options.retry_backoff === "exponential" && attempt > 2) {
+        const extra = (options.retry_interval ?? 1) * (2 ** (attempt - 2) - 1)
+        await delay(1000 * Math.min(30, extra, Math.max(0, (options.timeout_seconds ?? 31) - 1)))
+      }
 
       // a canceled run does not start anything more
       const storedRun = await service.retrieveAutomationRun(run.run_id)
@@ -220,6 +234,7 @@ function buildNodeStep(
 
       // A node runs when an incoming connection was followed by its source.
       let input: unknown
+      let approved = false
       let active = isTrigger
       if (isTrigger) {
         input = run.trigger.data
@@ -233,6 +248,7 @@ function buildNodeStep(
           )
         })
         if (followed) {
+          approved = followed.output === "approved" && graph.nodes.some(n => n.id === followed.source && n.type === "approval")
           active = true
           input = ups[followed.source]!.output
         }
@@ -292,6 +308,7 @@ function buildNodeStep(
           trigger: run.trigger,
           automation: { id: automation.id, name: automation.name },
           run_id: run.run_id,
+          node_id: node.id,
           container,
           credentials: session,
           runAttachments: attachmentRunner({
@@ -299,7 +316,7 @@ function buildNodeStep(
             now: new Date(run.started_at), outputsByName, session, container,
             log: (entry) => recordNodeRun(service, run.run_id, entry),
           }),
-          durable: { run_id: run.run_id, node_id: node.id, attempt: attempt ?? 1 },
+          durable: { run_id: run.run_id, node_id: node.id, attempt: attempt ?? 1, approved },
         }
 
         if (node.type === "loop") {
@@ -329,6 +346,7 @@ function buildNodeStep(
         }
 
         const result = await definition.execute(args)
+        if(node.type==="return_data")checkValue(graph,"output",result.output)
         const branch = result.branch ?? "main"
 
         await recordNodeRun(service, run.run_id, session.redact({
@@ -392,6 +410,7 @@ function buildNodeStep(
       // Runs for every completed node, last one first. The trigger is the
       // last of them, which makes it the place to close the run.
       if (compensation && definition.compensate) {
+        let failed = false
         try {
           await definition.compensate({
             parameters: compensation.parameters,
@@ -403,6 +422,7 @@ function buildNodeStep(
             container,
           })
         } catch (error) {
+          failed = true
           const logger = container.resolve("logger") as {
             error(message: string): void
           }
@@ -411,6 +431,13 @@ function buildNodeStep(
               (error as Error).message
             }`
           )
+        }
+        if (node.type === "run_workflow" || node.type.startsWith("workflow:")) {
+          const note = failed ? "Rollback failed. Review the workflow transaction." : compensation.compensation ? "Workflow cancellation completed. Only compensable steps can be undone." : "No workflow cancellation available."
+          await service.mutateRun(compensation.run_id, async run => {
+            const items = (run.node_runs?.items ?? []).map((item: NodeRun) => item.node_id === node.id ? { ...item, logs: [...(item.logs ?? []), note] } : item)
+            return { value: true, patch: { node_runs: { items } } }
+          }).catch(() => container.resolve("logger").error("Unable to record workflow cancellation status"))
         }
       }
 
@@ -470,6 +497,7 @@ export function compileDurableWorkflow(
       let loopId: string | null = null
       await service.mutateRun(data.run.run_id, async (run, context) => {
         if (["failed", "canceled"].includes(run.status)) return { value: undefined }
+        if(graph.nodes.some(n=>n.type==="return_data") && !run.node_runs?.items?.some((item:NodeRun)=>item.node_type==="return_data"&&item.status==="success"))throw new Error("No Return Data branch was reached")
         if (run.loop_id) await service.updateAutomationLoops({ id: run.loop_id, next_check_at: new Date() }, context)
         loopId = run.loop_id ?? null
         return { value: undefined, patch: {

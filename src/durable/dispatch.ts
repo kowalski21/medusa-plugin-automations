@@ -15,12 +15,13 @@ export async function startAutomationRun(args: {
   automationId: string
   trigger: AutomationTrigger
   resumeFromRunId?: string
+  version?: number
   startKey?: string
   startOnly?: boolean
 }): Promise<StartedRun> {
   const { container, automationId, trigger, resumeFromRunId, startKey, startOnly } = args
   const service: AutomationModuleService = container.resolve(AUTOMATION_MODULE)
-  const run = await service.prepareRun(automationId, trigger, startKey, resumeFromRunId)
+  const run = await service.prepareRun(automationId, trigger, startKey, resumeFromRunId, args.version)
   if (startOnly) {
     void dispatchPreparedRun(container, run.id).catch((error) => {
       container.resolve(ContainerRegistrationKeys.LOGGER).error(`Automation run ${run.id} dispatch will be retried: ${error.message}`)

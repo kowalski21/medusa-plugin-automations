@@ -5,6 +5,8 @@ import { Link } from "react-router-dom"
 import { StatusBadge, Text } from "@medusajs/ui"
 import type { AutomationRun } from "../../lib/api"
 import { duration } from "../../lib/run-status"
+import { ChildOutput, backgroundRun } from "./child-output"
+import { ChildHistory } from "./child-panel"
 import { Countdown } from "./countdown"
 import { ErrorAlert } from "./error-alert"
 
@@ -14,6 +16,15 @@ const preview = (value: unknown, max = 90) => {
   if (value === undefined) return ""
   const text = typeof value === "string" ? value : JSON.stringify(value)
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+function rowPreview(item: NodeRun) {
+  if (item.error) return item.error
+  if (item.node_type === "run_automation" && item.status === "success") {
+    return backgroundRun(item) ? "Started in background" : preview(item.output)
+  }
+  if (item.logs?.length) return "logged ↓"
+  return (item.branch && item.branch !== "main" ? `→ ${item.branch}  ` : "") + preview(item.output)
 }
 
 type Props = {
@@ -87,6 +98,8 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
         )}
       </div>
 
+      {run.trigger?.parent?.run_id && !run.trigger.parent.run_id.startsWith("single_") && <Link className="px-6 text-xs text-ui-fg-interactive" to={`/automations/${run.trigger.parent.automation_id}?run=${run.trigger.parent.run_id}`}>Open parent run ↗</Link>}
+      {items.some(item=>item.node_type==="run_automation") && <ChildHistory id={run.automation_id} run={run.id} active={run.status==="running"||run.status==="waiting"}/>}
       {run.trigger?.loop && (
         <Text size="small" style={{ padding: "0 24px 8px" }}>
           Iteration {run.trigger.loop.index + 1} of {run.trigger.loop.total}{" · "}
@@ -105,9 +118,9 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
           {run.status === "running" ? "Starting…" : "No node ran."}
         </Text>
       ) : (
-        <div style={{ maxHeight: 220, overflowY: "auto" }}>
+        <div style={{ maxHeight: items.some(item => item.node_type === "run_automation") ? "42vh" : 220, overflowY: "auto" }}>
           {items.map((item, index) => (
-            <div key={`${item.node_id}:${index}`}>
+            <div key={`${run.id}:${item.node_id}:${index}`}>
             <div
               role="button"
               tabIndex={0}
@@ -147,9 +160,14 @@ export function RunLog({ run, selectedId, onSelect }: Props) {
                 }}
                 title={item.error ?? preview(item.output, 400)}
               >
-                {item.error ?? (item.logs?.length ? "logged ↓" : (item.branch && item.branch !== "main" ? `→ ${item.branch}  ` : "") + preview(item.output))}
+                {rowPreview(item)}
               </span>
             </div>
+            {item.node_type === "run_automation" && item.status === "success" && (
+              <div style={{ padding: "2px 24px 4px 60px" }}>
+                <ChildOutput value={item.output} {...backgroundRun(item)} />
+              </div>
+            )}
             {item.loop && <LoopProgress automationId={run.automation_id} runId={run.id} item={item} />}
             {item.logs?.length ? (
               <pre

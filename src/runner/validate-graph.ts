@@ -1,3 +1,5 @@
+import { contractProblems } from "../automation-contract"
+import { workflowPreset } from "../discovery/workflow-presets"
 import { validateWorkflowParameters } from "../discovery/catalog"
 import { validateAgainstSchema } from "../discovery/validate-input"
 import { getNode } from "../nodes"
@@ -66,7 +68,7 @@ export function validateGraph(
     checkFanIn = checkParameters,
   }: { mode?: AutomationExecutionMode; checkParameters?: boolean; checkFanIn?: boolean } = {}
 ): string[] {
-  const errors: string[] = []
+  const errors: string[] = checkParameters ? contractProblems(graph) : []
   const ids = new Set<string>()
   const names = new Set<string>()
 
@@ -118,6 +120,18 @@ export function validateGraph(
       }
     }
 
+    const generic = node.type === "run_workflow"
+    const id = generic ? node.parameters?.workflow_id : workflowIdOf(node.type)
+    if (checkParameters && typeof id === "string") {
+      if (generic && node.parameters?.idempotency_key !== undefined && mode !== "durable") errors.push(`Node "${node.name}" needs durable mode for a workflow key`)
+      if (workflowPreset(id)?.requireApproval || (generic && node.parameters?.require_approval)) {
+        const incoming = graph.connections.filter(c => c.target === node.id)
+        if (mode !== "durable" || !incoming.length || incoming.some(c => c.output !== "approved" || !graph.nodes.some(n => n.id === c.source && n.type === "approval"))) {
+          errors.push(`Node "${node.name}" must follow the approved output of Human approval in durable mode`)
+        }
+      }
+    }
+
     if (mode === "durable" && !DURABLE_NODE_ID.test(node.id)) {
       errors.push(
         `Node id "${node.id}" must be 1-64 letters, digits, "_" or "-" in durable mode`
@@ -137,6 +151,7 @@ export function validateGraph(
     }
 
     if (node.options) {
+      if (node.options.retry_backoff && !["fixed","exponential"].includes(node.options.retry_backoff)) errors.push(`Node "${node.name}" needs a fixed or exponential retry delay`)
       if (mode !== "durable") {
         errors.push(`Node "${node.name}" has options, which need execution_mode durable`)
       }

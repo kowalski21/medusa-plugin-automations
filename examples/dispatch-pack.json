@@ -1,0 +1,192 @@
+{
+  "format": "medusa-automation",
+  "version": 1,
+  "name": "01 · Fulfillment | One order, three printouts",
+  "description": "Run with no input for a sample order or pass an order object in manual data. Open Documents → History for the receipt, packing slip and shipping label. All three use Kumbh Sans on 80 mm paper.",
+  "trigger_type": "manual",
+  "execution_mode": "simple",
+  "variables": {
+    "sample_order": {
+      "id": "order_1042",
+      "display_id": 1042,
+      "created_at": "2026-12-12",
+      "currency_code": "ghs",
+      "email": "ama@example.com",
+      "shipping_address": {
+        "first_name": "Ama",
+        "last_name": "Mensah",
+        "address_1": "18 Palm Avenue",
+        "city": "Accra",
+        "country_code": "gh"
+      },
+      "billing_address": {
+        "first_name": "Ama",
+        "last_name": "Mensah",
+        "address_1": "18 Palm Avenue",
+        "city": "Accra",
+        "country_code": "gh"
+      },
+      "subtotal": 280,
+      "tax_total": 28,
+      "shipping_total": 0,
+      "discount_total": 0,
+      "total": 308,
+      "items": [
+        {
+          "title": "Stoneware mug",
+          "quantity": 2,
+          "unit_price": 65,
+          "total": 130,
+          "variant_sku": "MUG-01"
+        },
+        {
+          "title": "Linen table runner",
+          "quantity": 1,
+          "unit_price": 105,
+          "total": 105,
+          "variant_sku": "LIN-02"
+        },
+        {
+          "title": "Cotton napkin",
+          "quantity": 3,
+          "unit_price": 15,
+          "total": 45,
+          "variant_sku": "NAP-03"
+        }
+      ]
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "start",
+        "name": "Manual start",
+        "type": "trigger"
+      },
+      {
+        "id": "order",
+        "name": "Prepare order",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "order": "={{ $json.order || $vars.sample_order }}",
+            "store": {
+              "name": "Northline Supply"
+            }
+          }
+        }
+      },
+      {
+        "id": "print",
+        "name": "Print three PDFs",
+        "type": "generate_documents",
+        "parameters": {
+          "inputs": [
+            {
+              "template_id": "dtpl_01M9NBQX2GQQ6AYYC60R14VP92",
+              "data": "={{ $json }}"
+            },
+            {
+              "template_id": "dtpl_01M9NBQX2S86ARDSNK2R4BEYV2",
+              "data": "={{ $json }}"
+            },
+            {
+              "template_id": "dtpl_01M9NBQX2ZJSDQMTZWGB1EK30S",
+              "data": "={{ $json }}"
+            }
+          ]
+        }
+      },
+      {
+        "id": "ready",
+        "name": "All files ready?",
+        "type": "if",
+        "parameters": {
+          "condition": "={{ !!$json[0].document && !!$json[1].document && !!$json[2].document }}"
+        }
+      },
+      {
+        "id": "branch0",
+        "name": "Dispatch manifest",
+        "type": "set",
+        "parameters": {
+          "values": {
+            "receipt": "={{ $json[0].document.id }}",
+            "packing_slip": "={{ $json[1].document.id }}",
+            "shipping_label": "={{ $json[2].document.id }}"
+          }
+        }
+      },
+      {
+        "id": "branch1",
+        "name": "Flag incomplete pack",
+        "type": "stop",
+        "parameters": {
+          "fail": true,
+          "message": "Inspect Print three PDFs for the failed template."
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "start",
+        "target": "order"
+      },
+      {
+        "source": "order",
+        "target": "print"
+      },
+      {
+        "source": "print",
+        "target": "ready"
+      },
+      {
+        "source": "ready",
+        "target": "branch0",
+        "output": "true"
+      },
+      {
+        "source": "ready",
+        "target": "branch1",
+        "output": "false"
+      }
+    ]
+  },
+  "layout": {
+    "start": {
+      "x": 0,
+      "y": 0
+    },
+    "order": {
+      "x": 220,
+      "y": 0
+    },
+    "print": {
+      "x": 440,
+      "y": 0
+    },
+    "ready": {
+      "x": 660,
+      "y": 0
+    },
+    "branch0": {
+      "x": 880,
+      "y": -85
+    },
+    "branch1": {
+      "x": 880,
+      "y": 85
+    }
+  },
+  "notes": [
+    {
+      "id": "sticky:dispatch-pack",
+      "x": 0,
+      "y": -190,
+      "w": 460,
+      "h": 135,
+      "color": "blue",
+      "text": "Run with no input for a sample order or pass an order object in manual data. Open Documents → History for the receipt, packing slip and shipping label. All three use Kumbh Sans on 80 mm paper."
+    }
+  ]
+}

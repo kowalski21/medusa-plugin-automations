@@ -5,6 +5,7 @@ import { Badge, Button, Input, Popover, Select, Switch, Text, Textarea } from "@
 import { createContext, useContext, useState } from "react"
 import { useCredentials, useNotificationChannels, useQueryEntities, useQueryEntityFields, type CredentialType, type JsonSchema } from "../../lib/api"
 import { channelChoices } from "../../lib/notification-channels"
+import { Mapping, WorkflowFields } from "./workflow-mapping"
 import { ExpressionInput } from "./expression-input"
 import { SqlEditor } from "./sql-editor"
 import {
@@ -31,6 +32,7 @@ type FieldProps = {
   value: unknown
   /** `undefined` means the field was emptied or removed. */
   onChange: Change
+  fieldName?: string
   label?: string
   required?: boolean
   depth?: number
@@ -290,11 +292,12 @@ function QueryEntitySelect({ value, onChange }: { value: string | undefined; onC
 }
 
 /** One setting. Scalars get an `fx` switch to turn the value into an expression. */
-export function Field({ schema, definitions, value, onChange, label, required, depth = 0 }: FieldProps) {
+export function Field({ fieldName, schema, definitions, value, onChange, label, required, depth = 0 }: FieldProps) {
   const { kind, schema: shape } = describe(schema, definitions)
   const description = typeof shape.description === "string" ? shape.description : undefined
   const scalar = kind === "string" || kind === "number" || kind === "boolean" || kind === "enum" || kind === "any"
-  const expression = scalar && isExpression(value)
+  const workflow = useContext(WorkflowFields)
+  const expression = (scalar || workflow) && isExpression(value)
   const shownValue = shape["x-show-default"] && value === undefined ? shape.default : value
 
   const heading = label ? (
@@ -310,7 +313,7 @@ export function Field({ schema, definitions, value, onChange, label, required, d
     control = (
       <div style={{ display: "flex", gap: 6, alignItems: "center", flex: 1 }}>
         <ExpressionInput value={(value as string).slice(1)} onChange={(text) => onChange(`=${text}`)} />
-        <FxButton active onClick={() => onChange(fromExpression(value as string, kind))} />
+        <FxButton active onClick={() => onChange(scalar ? fromExpression(value as string, kind) : emptyValue(schema,definitions))} />
       </div>
     )
   } else {
@@ -458,6 +461,7 @@ export function Field({ schema, definitions, value, onChange, label, required, d
     <div style={{ display: "flex", flexDirection: "column" }}>
       {heading}
       {control}
+      {workflow && fieldName && <Mapping field={shape["x-resource"] ?? fieldName} array={kind==="array"} onChange={onChange}/>}
       <Hint>{description}</Hint>
     </div>
   )
@@ -527,6 +531,7 @@ function ObjectFields({ schema, definitions, value, onChange, depth }: GroupProp
         <div key={name} style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <Field
+              fieldName={name}
               label={properties[name].title ?? name}
               required={required.has(name)}
               schema={properties[name]}
@@ -734,7 +739,7 @@ export function SchemaForm({
   const root = resolve(schema, definitions)
   if (isObject(root.properties) && Object.keys(root.properties).length) {
     return (
-      <CredentialBucketContext.Provider value={typeof value.bucket === "string" && value.bucket.trim() && !isExpression(value.bucket) ? value.bucket.trim() : undefined}>
+      <CredentialBucketContext.Provider value={typeof value.bucket === "string" && value.bucket.trim() && !value.bucket.startsWith("=") ? value.bucket.trim() : undefined}>
         <QueryEntityContext.Provider value={typeof value.entity === "string" ? value.entity : undefined}>
           <ObjectFields schema={root} definitions={definitions} value={value} onChange={onChange as Change} depth={1} />
         </QueryEntityContext.Provider>

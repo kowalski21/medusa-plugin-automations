@@ -1,3 +1,4 @@
+import { checkDependencies } from "../../../runner/child-automation"
 import {
   AuthenticatedMedusaRequest,
   MedusaResponse,
@@ -31,6 +32,17 @@ export const GET = async (
 
   const filters = parseFilters(req.query)
 
+  if(req.query.reusable==="true" || req.query.reusable==="library"){
+    const all=await service.listAutomations(filters,{select:["id","name","graph"],take:null})
+    const eligible=all.filter(a=>{
+      const trigger=(a.graph as AutomationGraph).nodes.find(n=>n.type==="trigger")
+      const contract=trigger?.parameters?.contract as {reusable?:boolean;allowed_parents?:string[]}|undefined
+      if(req.query.reusable==="library")return contract?.reusable===true
+      return contract?.reusable!==false && (!contract?.allowed_parents || contract.allowed_parents.includes(String(req.query.parent)))
+    })
+    filters.id=eligible.length?eligible.map(a=>a.id):["automation_none"]
+  }
+
   // in_progress=true: only automations with a run that is executing or waiting
   if (req.query.in_progress === "true") {
     const unfinishedRuns = await service.listAutomationRuns(
@@ -39,7 +51,8 @@ export const GET = async (
     )
     const ids = [...new Set(unfinishedRuns.map((run) => run.automation_id))]
     // an empty list would mean "no condition", so match nothing explicitly
-    filters.id = ids.length ? ids : ["automation_none"]
+    const matches=Array.isArray(filters.id)?ids.filter(id=>(filters.id as string[]).includes(id)):ids
+    filters.id = matches.length ? matches : ["automation_none"]
   }
 
   const [automations, count] = await service.listAndCountAutomations(
@@ -105,6 +118,7 @@ export const POST = async (
 
   assertValidAutomation({ graph, triggers, execution_mode: mode })
 
+  await checkDependencies(service, graph)
   await assertValidErrorHandler(service, body.error_automation_id)
 
   const active = body.is_active ?? false

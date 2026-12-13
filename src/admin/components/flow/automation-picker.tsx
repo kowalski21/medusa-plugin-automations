@@ -11,21 +11,22 @@ type Props = {
   value: string | undefined
   /** The automation being edited; it cannot run itself. */
   excludeId?: string
+  reusable?: boolean
   onChange: (automationId: string) => void
 }
 
 /** A searchable list of the other automations. */
-export function AutomationPicker({ value, excludeId, onChange }: Props) {
+export function AutomationPicker({ value, excludeId, onChange, reusable }: Props) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
 
   const list = useQuery({
-    queryKey: ["automation-picker", query.trim()],
+    queryKey: ["automation-picker", query.trim(), reusable, excludeId],
     enabled: open || Boolean(value),
     staleTime: 10_000,
     queryFn: () =>
       sdk.client.fetch<{ automations: Row[] }>("/admin/automations", {
-        query: { limit: 100, ...(query.trim() ? { q: query.trim() } : {}) },
+        query: { limit: 100, ...(reusable ? {reusable:"true",parent:excludeId}:{}), ...(query.trim() ? { q: query.trim() } : {}) },
       }),
   })
   const selectedRow = useQuery({
