@@ -141,6 +141,8 @@ export type NodeRun = {
   }
   /** Text the node printed (the `log` node), shown in the run log. */
   loop?: { id: string; total: number; completed: number; active_child_id?: string | null }
+  /** Live status of a waiting node from its type's `progress` (not stored; added when a run is shown). */
+  progress?: string[]
   logs?: string[]
   error?: string
   started_at: string

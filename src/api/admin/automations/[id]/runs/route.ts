@@ -6,6 +6,7 @@ import {
 import AutomationModuleService from "../../../../../modules/automation/service"
 import { AUTOMATION_MODULE } from "../../../../../types"
 import { parsePagination } from "../../helpers"
+import { withProgress } from "../../run-progress"
 
 export const GET = async (
   req: AuthenticatedMedusaRequest,
@@ -19,5 +20,5 @@ export const GET = async (
     { select: [...PUBLIC_RUN_FIELDS], skip, take, order: { created_at: "DESC" } }
   )
 
-  res.json({ runs, count, offset: skip, limit: take })
+  res.json({ runs: await withProgress(runs, req.scope), count, offset: skip, limit: take })
 }

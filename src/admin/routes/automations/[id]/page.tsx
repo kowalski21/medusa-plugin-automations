@@ -12,7 +12,6 @@ import { ErrorAlert } from "../../../components/flow/error-alert"
 import { NodeEditor } from "../../../components/flow/node-editor"
 import { RunLog } from "../../../components/flow/run-log"
 import { TestRunPanel } from "../../../components/flow/test-panel"
-import { Palette, type PaletteItem } from "../../../components/flow/palette"
 import { TriggerSettings } from "../../../components/trigger-settings"
 import { sameTriggers, TriggersEditor, triggersForSave, triggersProblem } from "../../../components/triggers-editor"
 import { triggersOf, type TriggerConfig } from "../../../../triggers"
@@ -45,7 +44,7 @@ import {
   type GraphProblems,
 } from "../../../lib/graph-edit"
 import { liftInventorySyncAttachments } from "../../../lib/inventory-sync-graph"
-import { NODE_WIDTH, X_GAP, layoutGraph } from "../../../lib/layout"
+import { layoutGraph } from "../../../lib/layout"
 import type { AutomationGraph } from "../../../../types"
 import { latestByNode, nodeState } from "../../../lib/run-status"
 import { copySelection, parseClipboard, pasteInto, type ClipboardPayload } from "../../../lib/clipboard"
@@ -410,14 +409,19 @@ const AutomationPage = () => {
         checkpoint("delete")
         setDraft((prev) => (prev ? removeConnections(prev, keys) : prev))
       },
-      onDrop: (item, position) => {
+      onDrop: (item, position, from) => {
         checkpoint()
         setDraft((prev) => {
           if (!prev) return prev
           const added = addNode(prev, item)
           setDraftPositions((p) => ({ ...p, [added.node.id]: position }))
           setSelectedId(added.node.id)
-          return added.graph
+          if (!from) return added.graph
+          // dropped from an output: wire it in, unless that connection is not allowed
+          const wire = { source: from.source, target: added.node.id, output: from.output }
+          const problem = connectionProblem(added.graph, wire)
+          setNotice(problem)
+          return problem ? added.graph : addConnection(added.graph, wire)
         })
       },
     }),
@@ -574,21 +578,6 @@ const AutomationPage = () => {
         onError: (error) => setProblems(splitProblems((error as Error).message, draft)),
       }
     )
-  }
-
-  const addFromPalette = (item: PaletteItem) => {
-    if (!draft) return
-    // new nodes go to the right of everything already placed
-    const xs = draft.nodes.map((n) => draftPositions[n.id]?.x ?? 0)
-    const anchor = selectedId ? draftPositions[selectedId] : undefined
-    checkpoint()
-    const added = addNode(draft, item)
-    setDraft(added.graph)
-    setDraftPositions((prev) => ({
-      ...prev,
-      [added.node.id]: { x: Math.max(0, ...xs) + NODE_WIDTH + X_GAP, y: anchor?.y ?? 0 },
-    }))
-    setSelectedId(added.node.id)
   }
 
   const shown = editing ? { ...a, graph: draft! } : versionGraph ? { ...a, graph: versionGraph } : a
@@ -777,13 +766,6 @@ const AutomationPage = () => {
       )}
 
       <div style={{ display: "flex", height: "68vh", minHeight: 480 }}>
-        {editing && (
-          <Palette
-            nodeTypes={nodeTypes.data?.node_types ?? []}
-            workflows={workflows.data?.workflows ?? []}
-            onAdd={addFromPalette}
-          />
-        )}
         <div style={{ flex: 1, minWidth: 0 }}>
           <ReactFlowProvider>
             <AutomationCanvas

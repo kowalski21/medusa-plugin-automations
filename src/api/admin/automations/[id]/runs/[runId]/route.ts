@@ -6,6 +6,7 @@ import {
 import { MedusaError } from "@medusajs/framework/utils"
 import AutomationModuleService from "../../../../../../modules/automation/service"
 import { AUTOMATION_MODULE } from "../../../../../../types"
+import { withProgress } from "../../../run-progress"
 
 /** One run of an automation, with its node log. */
 export const GET = async (
@@ -21,5 +22,6 @@ export const GET = async (
       `Run ${req.params.runId} does not belong to automation ${req.params.id}`
     )
   }
-  res.json({ run })
+  const [shown] = await withProgress([run], req.scope)
+  res.json({ run: shown })
 }

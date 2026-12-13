@@ -133,6 +133,17 @@ export type NodeDefinition<TParameters = Record<string, any>> = {
     args: NodeExecuteArgs<TParameters>
   ): Promise<{ resume_at: Date; pending?: NodePending }> | { resume_at: Date; pending?: NodePending }
   /**
+   * Durable: a short live status for a waiting node, such as "1 of 2 approved", shown under
+   * the node on the canvas. `pending` is what `suspend` returned. It is read each time a
+   * waiting run is shown, so keep it cheap; a thrown error just hides it.
+   */
+  progress?(args: {
+    pending: unknown
+    run_id: string
+    automation_id: string
+    container: MedusaContainer
+  }): Promise<string[] | undefined> | string[] | undefined
+  /**
    * Undoes the node's effect when a later node fails for good. Called in
    * durable mode, in reverse order, for nodes that completed. `compensation`
    * is whatever `execute` returned as `compensation`.

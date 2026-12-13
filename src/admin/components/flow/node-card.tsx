@@ -58,6 +58,8 @@ export type CardData = {
   waitingUntil?: string | null
   /** Progress through a durable loop and its current iteration. */
   loopProgress?: string
+  /** Live status lines of a waiting node, such as approval votes. */
+  progress?: string[]
 }
 
 export type CardNode = Node<CardData, "automation">
@@ -513,6 +515,11 @@ export function NodeCard({ data }: NodeProps<CardNode>) {
             <Countdown until={data.waitingUntil} />
           </div>
         )}
+        {data.state === "waiting" && data.progress?.map((line, i) => (
+          <div key={i} style={{ marginTop: i ? 0 : 2, color: "var(--fg-subtle, #71717a)", fontSize: 10.5, fontWeight: i ? 400 : 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {line}
+          </div>
+        ))}
         {data.unreachable && (
           <div style={{ fontSize: 10.5, color: "var(--fg-muted, #a1a1aa)" }}>never runs</div>
         )}

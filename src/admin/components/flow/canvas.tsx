@@ -10,6 +10,7 @@ import {
   useStore,
   type Connection,
   type Edge,
+  type FinalConnectionState,
   type NodeChange,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
@@ -25,6 +26,7 @@ import { inFlight, latestByNode, nodeState, runCounts, wasTaken } from "../../li
 import { FLOW_CSS, FlowEdge } from "./flow-edge"
 import { CardNode, NodeCard, describeNode, describeTrigger, kindColor } from "./node-card"
 import { NoteCard, type NoteNode } from "./note-card"
+import { CommandPalette, placePalette, type PaletteItem } from "./palette"
 
 const nodeTypes = { automation: NodeCard, note: NoteCard }
 const edgeTypes = { flow: FlowEdge }
@@ -40,8 +42,11 @@ export type EditHandlers = {
   onAttach: (connection: AutomationAttachment) => void
   onDeleteNodes: (ids: string[]) => void
   onDeleteConnections: (keys: string[]) => void
-  /** A palette item was dropped; the position is in canvas coordinates. */
-  onDrop: (item: { type: string; label: string }, position: { x: number; y: number }) => void
+  /**
+   * A node was chosen in the palette (or dropped); the position is in canvas coordinates.
+   * With `from`, it is also connected after that node's output.
+   */
+  onDrop: (item: { type: string; label: string }, position: { x: number; y: number }, from?: { source: string; output: string }) => void
   /** A drag (or a resize) of nodes or notes is about to change them; the point to undo back to. */
   onDragStart: () => void
   onAddNote: (position: { x: number; y: number }) => void
@@ -98,6 +103,66 @@ export function AutomationCanvas({
   const chosen = useMemo(() => new Set(selectedIds), [selectedIds])
   const paneWidth = useStore((s) => s.width)
   const paneHeight = useStore((s) => s.height)
+
+  // The command palette for adding nodes: opened by the Add node button, Tab or /, or by
+  // dropping a connection on empty canvas. `left`/`top` are pixels in the canvas, `at` the
+  // canvas point the node goes to, and `from` the output it is connected after.
+  const wrapper = useRef<HTMLDivElement>(null)
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const [palette, setPalette] = useState<{
+    left: number; top: number; at: { x: number; y: number }; from?: { source: string; output: string }; context?: string
+  } | null>(null)
+  const openPalette = useCallback((client?: { x: number; y: number } | null, from?: { source: string; output: string }, context?: string) => {
+    const rect = wrapper.current?.getBoundingClientRect()
+    if (!rect) return
+    const point = client ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 3 }
+    const at = flow.screenToFlowPosition(point)
+    setPalette({
+      ...placePalette(point.x - rect.left, point.y - rect.top, rect.width, rect.height),
+      // after an output the node's left edge goes where the wire was let go; otherwise its middle
+      at: from ? { x: at.x, y: at.y - 40 } : { x: at.x - 120, y: at.y - 40 },
+      from,
+      context,
+    })
+  }, [flow])
+  const closePalette = useCallback(() => setPalette(null), [])
+  useEffect(() => {
+    if (!edit) {
+      setPalette(null)
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key !== "Tab" && event.key !== "/") return
+      if (event.key === "Tab" && event.shiftKey) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='dialog']")) return
+      // Tab keeps moving focus through the page unless the canvas (or nothing) has it
+      const focus = document.activeElement
+      if (event.key === "Tab" && focus && focus !== document.body && !wrapper.current?.contains(focus)) return
+      event.preventDefault()
+      openPalette(pointer.current)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [edit, openPalette])
+  const pickFromPalette = (item: PaletteItem) => {
+    if (palette) edit?.onDrop(item, palette.at, palette.from)
+    setPalette(null)
+  }
+  const onConnectEnd = useCallback((event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+    // only a wire from an output that was let go on empty canvas
+    if (state.isValid || state.fromHandle?.type !== "source" || !state.fromNode) return
+    if (state.fromHandle.id === "attachment") return
+    const target = event.target as Element | null
+    if (!target?.closest(".react-flow__pane")) return
+    const point = "changedTouches" in event ? event.changedTouches[0] : event
+    const output = state.fromHandle.id ?? "main"
+    const name = graph.nodes.find((n) => n.id === state.fromNode!.id)?.name ?? state.fromNode.id
+    openPalette({ x: point.clientX, y: point.clientY }, { source: state.fromNode.id, output }, output === "main" ? `Add after "${name}"` : `Add after "${output}"`)
+  }, [graph, openPalette])
+  const paletteNodes = useMemo(() => [...nodeInfo.values()], [nodeInfo])
+  const paletteWorkflows = useMemo(() => [...workflowInfo.values()], [workflowInfo])
   const loopRun = useMemo(
     () => [...(nodeRuns ?? [])].reverse().find((item) => item.node_type === "loop" && item.loop),
     [nodeRuns]
@@ -224,6 +289,7 @@ export function AutomationCanvas({
             errors: errors?.get(node.id),
             editable: Boolean(edit),
             waitingUntil: runStatus === "waiting" ? waitingUntil : null,
+            progress: runStatus === "waiting" && latest?.get(node.id)?.status === "waiting" ? latest.get(node.id)?.progress : undefined,
             pulsing: live?.nodes.has(node.id) || (nodeState(node.id, latest) === "waiting" && (runStatus === "running" || runStatus === "waiting")),
           },
         }
@@ -323,6 +389,7 @@ export function AutomationCanvas({
 
   return (
     <ReactFlow
+      ref={wrapper}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
@@ -337,6 +404,9 @@ export function AutomationCanvas({
       selectionKeyCode={edit ? "Shift" : null}
       selectionMode={SelectionMode.Partial}
       onConnect={edit ? onConnect : undefined}
+      onConnectEnd={edit ? onConnectEnd : undefined}
+      onPaneMouseMove={(event) => { pointer.current = { x: event.clientX, y: event.clientY } }}
+      onPaneMouseLeave={() => { pointer.current = null }}
       onNodesDelete={edit ? (deleted) => edit.onDeleteNodes(deleted.map((n) => n.id)) : undefined}
       onEdgesDelete={edit ? (deleted) => edit.onDeleteConnections(deleted.map((e) => e.id)) : undefined}
       onDragOver={
@@ -372,7 +442,7 @@ export function AutomationCanvas({
         if (!(event.shiftKey || event.metaKey || event.ctrlKey) && !isNoteId(node.id)) onSelectIds([node.id])
         else if (!edit && !isNoteId(node.id)) onSelectIds([node.id])
       }}
-      onPaneClick={() => { setSelectedEdge(null); onSelectIds([]) }}
+      onPaneClick={() => { setSelectedEdge(null); onSelectIds([]); setPalette(null) }}
     >
       <style>{FLOW_CSS}</style>
       <Background />
@@ -390,6 +460,9 @@ export function AutomationCanvas({
       />
       {edit && (
         <Panel position="top-left" style={{ display: "flex", gap: 6 }}>
+          <Button size="small" variant="secondary" title="Add a node (Tab or /)" onClick={() => openPalette(null)}>
+            + Add node <kbd style={{ marginLeft: 4, fontFamily: "inherit", fontSize: 10.5, color: "var(--fg-muted, #a1a1aa)" }}>Tab</kbd>
+          </Button>
           <Button size="small" variant="secondary" disabled={!edit.canUndo} onClick={edit.onUndo} title="Undo (Ctrl/Cmd+Z)">Undo</Button>
           <Button size="small" variant="secondary" disabled={!edit.canRedo} onClick={edit.onRedo} title="Redo (Shift+Ctrl/Cmd+Z)">Redo</Button>
           <Button
@@ -404,6 +477,17 @@ export function AutomationCanvas({
             Add note
           </Button>
         </Panel>
+      )}
+      {edit && palette && (
+        <CommandPalette
+          nodeTypes={paletteNodes}
+          workflows={paletteWorkflows}
+          mode={automation.execution_mode}
+          at={{ left: palette.left, top: palette.top }}
+          context={palette.context}
+          onPick={pickFromPalette}
+          onClose={closePalette}
+        />
       )}
     </ReactFlow>
   )
