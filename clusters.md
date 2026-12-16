@@ -4,7 +4,7 @@ How cluster nodes work in medusa-plugin-automations, and ideas for more.
 
 ## What a cluster is
 
-A **cluster root** (Inventory Sync, Price Sync, Product Import, the exports and AI Agent) owns a job. **Sub-nodes** attach to its ports
+A **cluster root** (Inventory Sync, Price Sync, Product Import, and the exports) owns a job. **Sub-nodes** attach to its ports
 with dashed connections and each does one replaceable piece. They are not steps in the main flow:
 the root calls them while it runs, and each sub-node is logged separately with a `parent_node_id`.
 
@@ -75,7 +75,6 @@ Same source/mapping/validator pattern with a different write target:
 - ~~**Product Import**~~ **Built** (`product_import`): Source, Product Mapping (one row per variant, options mapped from columns), Validators (Row Count, SKU Pattern). Creates new products as drafts by default, and with `if_exists: update` updates existing ones (title, description, variant titles, new variants; never removes variants). A new variant may use a new option value, which is added to that product only. Not yet built: setting prices or stock in the same import.
 - ~~**Catalog Export**~~ **Built** (`catalog_export`): reads products, one row per variant, with a Format sub-node (CSV, JSON) and one or more Destination sub-nodes (File Module, S3, HTTP, SFTP). Its port kinds (`export-format`, `export-destination`) are generic, so **Order Export** reuses them. Not yet built: EDI, other exports, and stock or price-list columns.
 - ~~**Order Export**~~ **Built** (`order_export`): one row per line item, filtered by created range (start included, end excluded) and status, with the customer email opt-in. Line and order totals with discounts, tax and shipping are Medusa's own, computed by the order module when an order-level total field is requested (asking only for `items.total` returns nothing). Paid and refunded amounts come from the order's summary (its payment transactions), also on the first row only.
-- ~~**AI Agent**~~ **Built** (`ai_agent`): a Model port (Anthropic Model) and a Tools port (Query Data Tool, HTTP GET Tool). A tool node answers `{ action: "describe" }` with its description and input schema, and `{ action: "call", arguments }` with `{ text, is_error? }`, so any node of kind `agent-tool` can be added the same way. Tools that read run at once. A write is only a *proposal*: the Propose Workflow Tool records it, the root lists `proposed_actions`, a Human approval node parks the run, and Apply Agent Actions runs them after approval, only for workflows on its own list, each in its own transaction, with compensation if a later node fails. A mid-loop approval was rejected because a durable run can park only between nodes, not inside one. The Model port has two nodes, Anthropic and OpenAI-compatible (the conversation is kept in Anthropic's message shape and translated for the second). Not yet built: memory.
 
 ## Shared sync machinery (done)
 
@@ -109,8 +108,6 @@ Conditions are `when(...).then(...)` blocks, and Medusa cannot nest one inside a
 11. ~~SFTP Source~~ (done; read-only, accepted by all three sync roots).
 12. ~~Order totals with discounts and tax~~ (done).
 13. ~~Paid and refunded amounts in the order export~~ (done, from `summary.paid_total` and `summary.refunded_total`).
-14. ~~AI Agent~~ (done: a tool-calling loop with a step limit and a token budget, over the same port framework. `runAttachments` gained `node_name` to call one sub-node and `silent` to skip the log).
-15. ~~Second model provider~~ (done: `openai_model`, for OpenAI and compatible servers).
-16. ~~Write tools behind an approval~~ (done: propose, approve, apply).
-17. ~~Find Orders and Find Customers nodes; computed order totals in the agent's query tool~~ (done).
-18. Next candidates: archiving a processed file, or memory for the agent.
+14. Next candidate: archiving a processed file.
+
+The AI Agent nodes (agent, Anthropic and OpenAI models, query/HTTP/propose tools, Apply Agent Actions) were built and then removed before the first release; they are in the git history.

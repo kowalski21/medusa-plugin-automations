@@ -1,6 +1,6 @@
 ---
 name: create-cluster-node
-description: Build a cluster node for medusa-plugin-automations, either a new cluster root (a node that owns a job and calls attached sub-nodes through ports, like Price Sync, Catalog Export or AI Agent) or a new sub-node for an existing root (a source, mapping, validator, format, destination, model or agent tool). Use when asked to add a sub-node, a validator, a source or destination, an agent tool, or a new sync, import or export root.
+description: Build a cluster node for medusa-plugin-automations, either a new cluster root (a node that owns a job and calls attached sub-nodes through ports, like Price Sync or Catalog Export) or a new sub-node for an existing root (a source, mapping, validator, format, or destination). Use when asked to add a sub-node, a validator, a source or destination, an agent tool, or a new sync, import or export root.
 ---
 
 # Create a cluster node
@@ -31,11 +31,10 @@ This is the common case. First find the port contract.
 | --- | --- | --- | --- |
 | Inventory, Price, Product sync | `source`, `mapping`, `validators` | source: the root's input. mapping: the source's output. validators: a `SyncBatch` `{ rows, row_numbers, context? }` (`src/sync/index.ts`) | source: rows. mapping: `{ rows, row_numbers, ... }`, with the problems as rejected rows. validator: `{ issues: string[] }` |
 | Catalog and Order Export | `format` → `export-format`, `destinations` → `export-destination` | format: `{ columns, rows }`. destination: `{ filename, content, mime_type, rows }` | format: `{ content, mime_type, extension }`. destination: its own report |
-| AI Agent | `model` → `agent-model` (1), `tools` → `agent-tool` | tool: `{ action: "describe" }` or `{ action: "call", arguments }` | describe: its description and input schema. call: `{ text, is_error? }` |
 
    Sync roots have different kind strings per root (`inventory-validator`, `price-validator`, `product-validator`). A reusable validator lists several: `attachmentKind: [VALIDATOR_KIND, PRICE_VALIDATOR_KIND, PRODUCT_VALIDATOR_KIND]`, as `inventory_row_count` does.
 
-2. **Read one existing sub-node of the same kind end to end** and copy its shape: `inventory_row_count` or `inventory_delta_limit` (validators), `catalog_csv_format` (format), `sftp_destination` (destination), `sftp_source` (source), `agent_query_tool` (tool), `anthropic_model` (model).
+2. **Read one existing sub-node of the same kind end to end** and copy its shape: `inventory_row_count` or `inventory_delta_limit` (validators), `catalog_csv_format` (format), `sftp_destination` (destination), `sftp_source` (source), `anthropic_model` (model).
 3. Write the node as in `create-automation-node`, with these differences:
    - Set `attachmentKind`. Do not set `outputs` unless the contract asks for it. Validators use the branch only to say `passed` or `rejected`.
    - **Read the input defensively.** The input comes from the root, not from a user. Use the root's own type guard or helper (`mappedBatch`, `formatInput`, `toolInput`) and refuse a wrong shape with a plain message ("CSV format needs the rows of an export").
@@ -50,7 +49,7 @@ This is the common case. First find the port contract.
 
 Do this only when the job has several replaceable parts. A single-purpose node should be a plain node.
 
-1. **Design the ports** before the root. Per port: `{ id, label, kind, min, max? }`. Make each `kind` a **new namespaced constant** (`mything-source`), exported from your module, unless you are deliberately reusing a generic kind (the exports reuse `export-format` and `export-destination`; AI roots reuse `agent-model` and `agent-tool`). Write down the input and output type of every port, and export them as TypeScript types.
+1. **Design the ports** before the root. Per port: `{ id, label, kind, min, max? }`. Make each `kind` a **new namespaced constant** (`mything-source`), exported from your module, unless you are deliberately reusing a generic kind (the exports reuse `export-format` and `export-destination`). Write down the input and output type of every port, and export them as TypeScript types.
 2. **Define the root:**
 
 ```ts
@@ -86,7 +85,7 @@ export const myRootNode: NodeDefinition<MyParameters> = {
    - Build the write with `createSyncWorkflow({ name, lockKey, plan, staleMessage, writes })` and run it with `applySync(...)` (`src/sync/index.ts`). That gives locking, idempotency (a replayed Import ID returns the original result with `replayed: true`), and conflicting-reuse refusal.
    - **Do not nest `when`.** Medusa cannot nest `when(...).then(...)`. List each core workflow as its own `writes` entry. Write fields and variants through separate workflows so one cannot delete the other's data.
    - Set a row limit (100 per apply for the sync roots) and state it in `description`.
-4. **Read-only roots** (exports, agents) need no sync workflow. Cap what they produce (rows, bytes, steps, tokens) and reject rather than truncate.
+4. **Read-only roots** (exports) need no sync workflow. Cap what they produce (rows, bytes, steps, tokens) and reject rather than truncate.
 5. **Register** the root and a first set of its sub-nodes in `src/nodes/index.ts`. A root with no sub-node of its port kind cannot be used.
 6. **Editor.** Add the root's type to `kindOf`, add an icon and a summary in `node-card.tsx`. The attachment ports render from `attachmentPorts` automatically. If a port should be filled with defaults when the node is added, follow `inventory-sync-graph.ts` and `showcase-templates.ts`. Ask first, because this touches the editor.
 7. **Template (optional).** A template with the root and its sub-nodes lives in `src/admin/lib/showcase-templates.ts`. Add a spec like `showcase-templates.spec.ts`.

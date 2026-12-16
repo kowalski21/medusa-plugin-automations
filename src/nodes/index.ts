@@ -23,10 +23,6 @@ import { catalogCsvFormat, catalogExportNode, catalogFileDestination, catalogHtt
 import { sftpSource } from "./builtin/sftp-source"
 import { catalogSftpDestination } from "./builtin/sftp-destination"
 import { orderExportNode } from "./builtin/order-export"
-import { aiAgentNode, anthropicModel } from "./builtin/ai-agent"
-import { openAiModel } from "./builtin/openai-model"
-import { agentApplyActions } from "./builtin/ai-agent-actions"
-import { agentHttpTool, agentQueryTool, agentWorkflowTool } from "./builtin/ai-agent-tools"
 import { customerLookupNode, orderLookupNode } from "./builtin/lookup"
 import { ifNode } from "./builtin/if"
 import { jsonNode } from "./builtin/json"
@@ -93,13 +89,6 @@ registerNode(catalogS3Destination)
 registerNode(catalogHttpDestination)
 registerNode(catalogSftpDestination)
 registerNode(sftpSource)
-registerNode(aiAgentNode)
-registerNode(anthropicModel)
-registerNode(openAiModel)
-registerNode(agentQueryTool)
-registerNode(agentHttpTool)
-registerNode(agentWorkflowTool)
-registerNode(agentApplyActions)
 registerNode(emitEventNode)
 registerNode(metadataNode)
 registerNode(runAutomationNode)

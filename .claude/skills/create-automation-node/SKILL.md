@@ -93,7 +93,7 @@ Add a string parameter with `"x-credential": true` and an `x-credential-type` (`
 
 ### Other node shapes
 
-- **Sub-nodes** (a model, a tool plugged into a port): `attachmentKind` and `attachmentPorts`. Read `ai-agent.ts` and `ai-agent-tools.ts`.
+- **Sub-nodes** (a model, a tool plugged into a port): `attachmentKind` and `attachmentPorts`. Read `inventory-sync.ts` and its sub-nodes.
 - **Loops, joins and state:** `joins`, `stateful`, `simpleOnly`. Read `loop.ts`, `merge.ts`.
 - **Pausing:** `suspend` and `timeoutResult`, `durableOnly`. Read `wait.ts`, `approval.ts`.
 - **Per-item expressions** (`$item`): list the parameter in `deferred` and call `evaluate(expression, { $item })` yourself.

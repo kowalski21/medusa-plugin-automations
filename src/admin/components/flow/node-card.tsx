@@ -23,9 +23,7 @@ import {
   Funnel,
   Layers3,
   ListBullet,
-  Sparkles,
   SquaresPlus,
-  Tools,
 } from "@medusajs/icons"
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react"
 import type { ReactNode } from "react"
@@ -124,11 +122,6 @@ const iconFor = (type: string): ReactNode => {
   if (type === "catalog_csv_format" || type === "catalog_json_format") return <ListBullet />
   if (type === "catalog_file_destination" || type === "catalog_s3_destination" || type === "catalog_sftp_destination") return <CircleStack />
   if (type === "catalog_http_destination") return <GlobeEurope />
-  if (type === "ai_agent" || type === "anthropic_model" || type === "openai_model") return <Sparkles />
-  if (type === "agent_query_tool") return <Tools />
-  if (type === "agent_http_tool") return <GlobeEurope />
-  if (type === "agent_workflow_tool") return <PlaySolid />
-  if (type === "agent_apply_actions") return <CheckCircle />
   if (type === "emit_event") return <BellAlert />
   if (type === "run_automation") return <ArrowUpRightOnBox />
   if (type === "metadata") return <Tag />
@@ -206,20 +199,6 @@ export function describeNode(node: AutomationNode): string | null {
       return trim([p.order_id && "by order id", p.display_id && "by number", p.customer_email && "by email", p.customer_id && "by customer", p.status && p.status !== "any" && `${p.status}`].filter(Boolean).join(" · ") || "latest orders", 44)
     case "customer_lookup":
       return trim([p.email && "by email", p.customer_id && "by id", p.include_order_summary && "with orders"].filter(Boolean).join(" · ") || "latest customers", 44)
-    case "ai_agent":
-      return typeof p.prompt === "string" && p.prompt ? trim(p.prompt.startsWith("=") ? "task from an expression" : p.prompt, 44) : null
-    case "openai_model":
-      return trim(`${text(p.model)}${p.base_url ? ` · ${p.base_url}` : ""}`, 44)
-    case "anthropic_model":
-      return text(p.model ?? "claude-sonnet-5-5")
-    case "agent_query_tool":
-      return Array.isArray(p.entities) && p.entities.length ? trim(`reads ${p.entities.join(", ")}`, 44) : null
-    case "agent_workflow_tool":
-      return p.workflow_id ? trim(`proposes ${p.workflow_id}`, 44) : null
-    case "agent_apply_actions":
-      return Array.isArray(p.allowed_workflows) && p.allowed_workflows.length ? trim(`may run ${p.allowed_workflows.join(", ")}`, 44) : null
-    case "agent_http_tool":
-      return p.base_url ? trim(`GET ${p.base_url}`, 44) : null
     case "product_sku_pattern":
       return typeof p.pattern === "string" ? trim(p.pattern, 40) : null
     case "price_bounds":

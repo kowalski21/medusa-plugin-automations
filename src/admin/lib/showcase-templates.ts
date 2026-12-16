@@ -3,7 +3,7 @@ import { NOTE_PREFIX } from "./notes"
 import type { Template } from "./templates"
 
 /**
- * Ten real-world automations, built from the cluster nodes (Price Sync, Inventory Sync, Product Import, the exports, AI Agent)
+ * Real-world automations, built from the cluster nodes (Price Sync, Inventory Sync, Product Import, the exports)
  * and the everyday nodes (lookups, wait, approval, email, metadata, filters). Each one is created inactive, and a note on the
  * canvas says what to change: the credentials, addresses and thresholds are placeholders.
  */
@@ -280,101 +280,6 @@ export const SHOWCASE: Template[] = [
       },
       layout: layoutOf({ trigger: [0, 0], wait: [1, 0], order: [2, 0], still_valid: [3, 0], email: [4, 0] }),
       notes: [note(1, 0, 150, "Change the wait and the email. It needs a notification provider for email in your Medusa setup.", "blue")],
-    },
-  },
-  {
-    id: "high-value-order-review",
-    title: "AI second opinion on high-value orders, with a person in charge",
-    summary: "For orders over a threshold, an AI agent reads the order and the customer's history and may propose cancelling it. Nothing happens until a person approves.",
-    file: {
-      format: FILE_FORMAT, version: 1,
-      name: "High-value order review",
-      description: "AI Agent with a read-only query tool and a Propose Workflow tool for cancel-order. A Human approval sits between the proposal and Apply Agent Actions, which may only run cancel-order.",
-      trigger_type: "event", trigger_event: "order.placed", execution_mode: "durable",
-      variables: { review_threshold: 1000 },
-      graph: {
-        nodes: [
-          trigger,
-          node("order", "Find order", "order_lookup", { order_id: "={{ $json.id }}" }),
-          node("big", "Over the threshold?", "if", { condition: "={{ $json.order.totals.total >= $vars.review_threshold }}" }),
-          node("agent", "Review the order", "ai_agent", {
-            prompt: "={{ 'Review this new order for fraud risk. Compare it with earlier orders of the same customer, and say in two sentences whether it looks normal. Propose cancelling it only if the evidence is clear. Order: ' + JSON.stringify($json.order) }}",
-            system: "You are a careful fraud analyst for an online store. Amounts are in the order's currency.", max_steps: 6, token_budget: 30000,
-          }),
-          node("model", "Claude", "anthropic_model", { credential: "Claude" }),
-          node("history", "Earlier orders", "agent_query_tool", {
-            description: "Reads orders. Filter by customer_id to see one customer's history.", entities: ["order"],
-            fields: ["id", "display_id", "status", "created_at", "currency_code", "customer_id", "total", "items.title", "items.quantity"], max_rows: 20,
-          }),
-          node("cancel", "Cancel order", "agent_workflow_tool", {
-            description: "Cancels an order. Only for an order that looks fraudulent.", workflow_id: "cancel-order",
-            input_schema: { type: "object", required: ["order_id"], properties: { order_id: { type: "string", description: "The id of the order to cancel." } } },
-          }),
-          node("proposed", "Did it propose something?", "if", { condition: "={{ $json.proposed_actions.length > 0 }}" }),
-          node("approval", "A person decides", "approval", {
-            title: "Cancel a high-value order?", message: "={{ $json.text + ' Proposed: ' + $json.proposal_summary }}",
-            timeout: 1, timeout_unit: "days", reminder_after: 1, reminder_unit: "hours", reminder_to: "risk@example.com",
-          }),
-          node("apply", "Cancel it", "agent_apply_actions", { allowed_workflows: ["cancel-order"] }),
-          node("done", "Cancelled", "log", { label: "The order was cancelled" }),
-          node("kept", "Kept", "log", { label: "The order was kept" }),
-          alert("fine", "Tell risk: looks fine", "risk@example.com", "A high-value order was reviewed: no action", "={{ $json.text }}"),
-          alert("stopped", "Tell risk: review stopped", "risk@example.com", "The AI review of a high-value order did not finish", "={{ 'The review stopped: ' + $json.reason }}"),
-        ],
-        connections: [
-          { source: "trigger", target: "order" },
-          { source: "order", target: "big", output: "found" },
-          { source: "big", target: "agent", output: "true" },
-          { source: "agent", target: "proposed", output: "completed" },
-          { source: "agent", target: "stopped", output: "stopped" },
-          { source: "proposed", target: "approval", output: "true" },
-          { source: "proposed", target: "fine", output: "false" },
-          { source: "approval", target: "apply", output: "approved" },
-          { source: "approval", target: "kept", output: "rejected" },
-          { source: "apply", target: "done", output: "applied" },
-        ],
-        attachments: [{ source: "model", target: "agent", port: "model" }, { source: "history", target: "agent", port: "tools" }, { source: "cancel", target: "agent", port: "tools" }],
-      },
-      layout: layoutOf({
-        trigger: [0, 0], order: [1, 0], big: [2, 0], agent: [3, 0], proposed: [4, 0], approval: [5, 0], apply: [6, 0], done: [7, 0],
-        kept: [6, 1], fine: [5, 1], stopped: [4, 1], model: [2, 2], history: [3, 2], cancel: [4, 2],
-      }),
-      notes: [note(1, 0, 450, "Needs a Header credential named “Claude” with your Anthropic key (x-api-key, allowed host api.anthropic.com). The agent can only read the fields listed in “Earlier orders”, which are sent to the model provider. Set the threshold in the variables and the risk team's address.", "blue")],
-    },
-  },
-  {
-    id: "daily-owner-digest",
-    title: "A morning digest of yesterday's store, written by AI",
-    summary: "Every morning an AI agent reads yesterday's orders and emails the owner a short summary: orders, revenue per currency, best sellers and anything unusual.",
-    file: {
-      format: FILE_FORMAT, version: 1,
-      name: "Daily owner digest",
-      description: "AI Agent with a read-only query tool on orders. Amounts are Medusa's own, with discounts and tax.",
-      trigger_type: "cron", trigger_cron: "0 7 * * *", trigger_timezone: "UTC", execution_mode: "simple",
-      graph: {
-        nodes: [
-          trigger,
-          node("agent", "Write the digest", "ai_agent", {
-            prompt: "={{ 'Today is ' + $today + '. Write a short morning digest of the orders created yesterday: how many, revenue per currency, the three best-selling items, and anything unusual. Read them with the orders tool, filtering on created_at, and page through with skip if there are more than a page. Keep it under 150 words.' }}",
-            system: "You write for the owner of a small online store. Plain words, no headings, amounts with their currency.", max_steps: 8, token_budget: 40000,
-          }),
-          node("model", "Claude", "anthropic_model", { credential: "Claude", max_tokens: 1024 }),
-          node("orders", "Orders", "agent_query_tool", {
-            description: "Reads orders. Filter by created_at, such as { created_at: { $gte: '2026-11-22', $lt: '2026-11-23' } }.", entities: ["order"],
-            fields: ["id", "display_id", "status", "created_at", "currency_code", "total", "items.title", "items.quantity", "items.total"], max_rows: 100,
-          }),
-          node("send", "Email the owner", "send_email", { to: "owner@example.com", subject: "Your daily store digest", text: "={{ $json.text }}" }),
-          alert("incomplete", "Email: not finished", "owner@example.com", "Your daily store digest could not be finished", "={{ 'It stopped because: ' + $json.reason + '. ' + $json.text }}"),
-        ],
-        connections: [
-          { source: "trigger", target: "agent" },
-          { source: "agent", target: "send", output: "completed" },
-          { source: "agent", target: "incomplete", output: "stopped" },
-        ],
-        attachments: [{ source: "model", target: "agent", port: "model" }, { source: "orders", target: "agent", port: "tools" }],
-      },
-      layout: layoutOf({ trigger: [0, 0], agent: [1, 0], send: [2, -1], incomplete: [2, 1], model: [0, 2], orders: [1, 2] }),
-      notes: [note(1, 0, 450, "Needs a Header credential named “Claude” with your Anthropic key. The orders it reads (without email or address) are sent to the model provider. It stops after 8 model calls or 40,000 tokens, and tells you.", "blue")],
     },
   },
   {

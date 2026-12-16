@@ -24,9 +24,9 @@ function evaluate(id: string, nodeId: string, name: string, input: unknown, outp
 }
 
 describe("showcase automations", () => {
-  it("are twelve, in the list of templates, with their own ids", () => {
-    expect(SHOWCASE).toHaveLength(12)
-    expect(TEMPLATES.slice(-12).map((t) => t.id)).toEqual(SHOWCASE.map((t) => t.id))
+  it("are ten, in the list of templates, with their own ids", () => {
+    expect(SHOWCASE).toHaveLength(10)
+    expect(TEMPLATES.slice(-10).map((t) => t.id)).toEqual(SHOWCASE.map((t) => t.id))
     expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length)
   })
 
@@ -250,23 +250,6 @@ describe("showcase automations", () => {
         expect(evaluate(id, "email", "idempotency_key", first)).toBe("stock:iitem_1:initial")
         expect(evaluate(id, "email", "idempotency_key", next)).toBe("stock:iitem_1:last-alert")
       })
-    })
-
-    it("high-value order review: the threshold, the prompt, the proposal and the approval text", () => {
-      const id = "high-value-order-review"
-      const order = (total: number) => ({ order: { id: "o1", totals: { total }, items: [{ title: "Watch" }] } })
-      expect(evaluate(id, "big", "condition", order(1000))).toBe(true)
-      expect(evaluate(id, "big", "condition", order(999.99))).toBe(false)
-      expect(evaluate(id, "agent", "prompt", order(2000))).toContain('"id":"o1"')
-      expect(evaluate(id, "proposed", "condition", { proposed_actions: [{ id: "action_1" }] })).toBe(true)
-      expect(evaluate(id, "proposed", "condition", { proposed_actions: [] })).toBe(false)
-      expect(evaluate(id, "approval", "message", { text: "Looks risky.", proposal_summary: "1. Cancel order o1" })).toBe("Looks risky. Proposed: 1. Cancel order o1")
-      expect(param(id, "cancel", "workflow_id")).toBe(param(id, "apply", "allowed_workflows") instanceof Array ? (param(id, "apply", "allowed_workflows") as string[])[0] : null)
-    })
-
-    it("daily digest: the prompt carries today's date", () => {
-      expect(evaluate("daily-owner-digest", "agent", "prompt", {})).toContain("Today is 2026-11-23.")
-      expect(evaluate("daily-owner-digest", "incomplete", "text", { reason: "ran out", text: "partial" })).toBe("It stopped because: ran out. partial")
     })
 
     it("low-stock alert: counts reservations, and lists what is low", () => {

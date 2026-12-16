@@ -2,7 +2,7 @@
 
 What the plugin's current nodes can do for a store, grouped by area. Each idea names the nodes it would use. Ideas marked **needs** use a node or trigger we do not have yet.
 
-The built-in templates already cover: supplier price and stock feeds, new-product review, order export to finance, marketplace product feeds, VIP welcome, feedback requests, AI review of high-value orders, a morning store digest, low-stock alerts, customer tagging, order messages, PostgreSQL backups (file storage and S3), and a stock CSV upload. The ideas below are in addition to those.
+The built-in templates already cover: supplier price and stock feeds, new-product review, order export to finance, marketplace product feeds, VIP welcome, feedback requests, low-stock alerts, customer tagging, order messages, PostgreSQL backups (file storage and S3), and a stock CSV upload. The ideas below are in addition to those.
 
 ## Orders
 
@@ -27,35 +27,30 @@ The built-in templates already cover: supplier price and stock feeds, new-produc
 13. **Margin guard.** Nightly, flag variants whose price minus cost falls below a threshold. Nodes: Query data, Filter, Send email.
 14. **Scheduled sales.** On a start date, change prices or discounts, and revert on the end date. Nodes: schedule trigger, Price Sync, Wait (durable).
 15. **Bulk catalog update from a file.** Upload a CSV or Excel file, then Product Import with review. Nodes: Uploaded CSV or Excel, Product Import, Human approval.
-16. **AI product copy.** The AI Agent drafts descriptions for products that lack them, and a person approves them before they are applied. Nodes: Query data, AI Agent, Human approval, Apply Agent Actions.
 
 ## Inventory and fulfilment
 
-17. **Reorder purchase orders.** Group a low-stock query by supplier, then email each supplier a PDF or Excel order. Nodes: Query data, Aggregate, Convert to File, Send email.
-18. **Dead-stock report.** Items with no sales in 180 days, sent to finance. Nodes: Query data, Filter, Convert to File, Send email.
-19. **Warehouse reconciliation.** Compare the ERP's counts with Medusa's and report the differences before applying changes. Nodes: SFTP Source or HTTP request, Compare datasets, Inventory Sync.
-20. **Inbound shipment receiving.** Upload a packing-list CSV or PDF, check it against open purchase orders, and update stock. Nodes: Uploaded CSV or Uploaded PDF, Compare datasets, Inventory Sync.
+16. **Reorder purchase orders.** Group a low-stock query by supplier, then email each supplier a PDF or Excel order. Nodes: Query data, Aggregate, Convert to File, Send email.
+17. **Dead-stock report.** Items with no sales in 180 days, sent to finance. Nodes: Query data, Filter, Convert to File, Send email.
+18. **Warehouse reconciliation.** Compare the ERP's counts with Medusa's and report the differences before applying changes. Nodes: SFTP Source or HTTP request, Compare datasets, Inventory Sync.
+19. **Inbound shipment receiving.** Upload a packing-list CSV or PDF, check it against open purchase orders, and update stock. Nodes: Uploaded CSV or Uploaded PDF, Compare datasets, Inventory Sync.
 
 ## Finance and reporting
 
-21. **Daily or weekly sales report.** Query totals, group by channel or product, make an Excel file, then email it or store it in S3. Nodes: Order Export, Summarize, Convert to File, S3 storage, Send email.
-22. **Refund monitor.** Alert when refunds spike or one customer refunds repeatedly. Nodes: Find Orders, Aggregate, If, Send email.
-23. **Tax or accounting export.** Monthly orders and refunds as CSV to SFTP or S3, in the format the accountant expects. Nodes: Order Export, SFTP Destination or S3 Destination.
-24. **Invoice archive.** Store each order's invoice as a PDF in S3 under a unique key. Nodes: event trigger, HTTP request, S3 storage.
+20. **Daily or weekly sales report.** Query totals, group by channel or product, make an Excel file, then email it or store it in S3. Nodes: Order Export, Summarize, Convert to File, S3 storage, Send email.
+21. **Refund monitor.** Alert when refunds spike or one customer refunds repeatedly. Nodes: Find Orders, Aggregate, If, Send email.
+22. **Tax or accounting export.** Monthly orders and refunds as CSV to SFTP or S3, in the format the accountant expects. Nodes: Order Export, SFTP Destination or S3 Destination.
+23. **Invoice archive.** Store each order's invoice as a PDF in S3 under a unique key. Nodes: event trigger, HTTP request, S3 storage.
 
-## Operations and AI
+## Operations
 
-25. **Support triage agent.** An agent with Query tools reads an order and customer and drafts a reply. A person approves it before it is sent. Nodes: AI Agent, Query Data Tool, Human approval, Send email.
-26. **Order Q&A over a webhook.** A webhook receives a question, the agent answers using the read tools, and the answer goes back with Respond to webhook. A Slack node would make this tidier. Nodes: webhook trigger, AI Agent, Query Data Tool, Respond to webhook.
-27. **Nightly store health.** HTTP checks on the storefront and payment provider, plus a PostgreSQL backup, with an alert on failure. Nodes: schedule trigger, HTTP request, PostgreSQL backup, Send email.
-28. **Anomaly narrator.** Compare today's sales and orders with the same weekday last month, and have the AI explain the difference. Nodes: Order Export, Aggregate, AI Agent, Send email.
+24. **Nightly store health.** HTTP checks on the storefront and payment provider, plus a PostgreSQL backup, with an alert on failure. Nodes: schedule trigger, HTTP request, PostgreSQL backup, Send email.
 
 ## Where the current nodes fall short
 
 - **Messaging:** there are no Slack, Telegram or WhatsApp nodes, so alerts go through email or generic HTTP.
 - **Inbound email or forms:** there is no email trigger and no public form or upload URL.
 - **Payments and shipping:** no Stripe or carrier nodes, only generic HTTP.
-- **Agent tools:** an agent can read data and propose Medusa workflows, but cannot yet run another automation as a tool.
 
 ## Suggested first three
 
@@ -63,4 +58,4 @@ These use only nodes that already exist and cover the most common needs:
 
 1. **Fraud and risk triage** (#1)
 2. **Weekly catalog health check** (#11)
-3. **Daily or weekly sales report** (#21), with Summarize for grouped totals
+3. **Daily or weekly sales report** (#20), with Summarize for grouped totals
