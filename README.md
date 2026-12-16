@@ -552,10 +552,14 @@ to get arrays of cells, or set a custom delimiter. CSV extraction is capped at
 
 ## Install
 
+```bash
+npm install @kowalski21/medusa-plugin-automations
+```
+
 ```ts
 // medusa-config.ts
 module.exports = defineConfig({
-  plugins: [{ resolve: "medusa-plugin-automations", options: {} }],
+  plugins: [{ resolve: "@kowalski21/medusa-plugin-automations", options: {} }],
   modules: [
     // event triggers and durable executions need the Redis modules
     {
@@ -1064,7 +1068,7 @@ workflow engine keeps each step's output, so do not output a secret from a node.
 ### Custom nodes
 
 ```ts
-import { registerNode } from "medusa-plugin-automations/nodes"
+import { registerNode } from "@kowalski21/medusa-plugin-automations/nodes"
 
 registerNode<{ channel: string; text: string }>({
   type: "slack_message",
@@ -1224,7 +1228,7 @@ The following example requires approval and limits a refund workflow to
 one automation. Replace the placeholder with the actual automation ID.
 
 ```ts
-import { registerWorkflowPreset } from "medusa-plugin-automations/nodes"
+import { registerWorkflowPreset } from "@kowalski21/medusa-plugin-automations/nodes"
 
 registerWorkflowPreset("refund-payment-workflow", {
   label: "Refund payment",

@@ -1,5 +1,5 @@
 {
-  "name": "medusa-plugin-automations",
+  "name": "@kowalski21/medusa-plugin-automations",
   "version": "0.0.1",
   "description": "Medusa plugin: user-defined automations (triggers, nodes, expressions) on top of the workflow engine",
   "license": "MIT",
