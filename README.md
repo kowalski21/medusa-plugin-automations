@@ -1,7 +1,7 @@
 # medusa-plugin-automations
 
 **Automations for Medusa, built into the admin.** Turn the jobs every store ends up needing (stock feeds, price updates,
-order exports, alerts, follow-up emails, AI-assisted reviews) into flows you build and change with clicks, instead of custom
+order exports, alerts, follow-up emails) into flows you build and change with clicks, instead of custom
 workflows, scripts and redeploys.
 
 A trigger starts a graph of nodes. Each node does one thing: find orders, check a condition, update prices, send a message,
@@ -15,8 +15,7 @@ ask a person to approve. Settings can use n8n-style expressions, such as
   and review before anything is created.
 - **It lives in your admin.** No extra server and no separate login. You build, test, version and watch runs on the same
   screens your team already uses, and every run keeps a per-node log.
-- **A person stays in charge.** An AI agent can read your store but only proposes changes. Nothing runs until someone approves
-  it. Outbound requests pass an address guard, saved credentials are encrypted and kept out of run logs, and file uploads are
+- **A person stays in charge.** A Human approval node can pause a run until someone approves it. Outbound requests pass an address guard, saved credentials are encrypted and kept out of run logs, and file uploads are
   for signed-in admin users only.
 - **It is not a black box.** Automations are plain data: export one to JSON, review it, duplicate it, restore an earlier
   version, or replay a run.
@@ -29,7 +28,6 @@ ask a person to approve. Settings can use n8n-style expressions, such as
 | Warehouse stock feed every 15 minutes, refused if it looks wrong | Inventory Sync, SFTP Source, Row Count Sanity, Delta Limit |
 | Upload a stock CSV or Excel file and apply it | Uploaded CSV or Excel, Inventory Sync |
 | Yesterday's orders to finance every morning | Order Export, CSV Format, SFTP Destination |
-| AI second opinion on high-value orders, with approval before any action | AI Agent, Query Data Tool, Human approval, Apply Agent Actions |
 | Low-stock and out-of-stock alerts for purchasing, every morning, each list to its own address | Query data, Filter, Send email |
 | Low-stock alert the moment stock drops, once per drop, rearmed when it recovers | Event trigger, Query data, Get / set metadata (inventory item), Send email |
 | Ask for a review a week after delivery, once per customer, skipping canceled and returned orders | Event trigger, Wait, Query data, Get / set metadata, Send email |
@@ -37,9 +35,9 @@ ask a person to approve. Settings can use n8n-style expressions, such as
 | Save uploaded files to S3 with a unique name | Uploaded Files, Loop, S3 storage |
 | Preview an order message or text before it goes out | Show notification, Send email or Send SMS with Show instead of sending |
 
-Starter templates in the editor cover many of these. [`commerce-automations.md`](commerce-automations.md) lists 28 more
-ideas that the current nodes can build, and [`clusters.md`](clusters.md) explains how the larger jobs (Inventory Sync, Price Sync,
-Product Import, exports, AI Agent) are put together from replaceable parts.
+Starter templates in the editor cover many of these. [`commerce-automations.md`](https://github.com/kowalski21/medusa-plugin-automations/blob/main/commerce-automations.md) lists 24 more
+ideas that the current nodes can build, and [`clusters.md`](https://github.com/kowalski21/medusa-plugin-automations/blob/main/clusters.md) explains how the larger jobs (Inventory Sync, Price Sync,
+Product Import, exports) are put together from replaceable parts.
 
 ## Quick start
 
@@ -62,8 +60,7 @@ per-node log is kept on the `automation_run` record.
 
 ## Status
 
-Early software: try it on a staging store first, and read [Not built yet](#not-built-yet) for the known gaps. It has not
-yet been published to a registry.
+Early software: try it on a staging store first, and read [Not built yet](#not-built-yet) for the known gaps.
 
 The expression engine, graph runner and address guard are unit tested. An integration suite boots the plugin as a Medusa app on
 Postgres with the Redis event bus and workflow engine and exercises create, validate, run, failure recording, event triggers,
@@ -413,70 +410,6 @@ rounded to its decimals:
   rows** (10,000 by default, up to 50,000) or the file is over 10 MB, and nothing is sent. Narrow the
   dates to export a busy period in parts.
 
-### AI Agent cluster
-
-**AI Agent** gives a task to a language model that can call the tools attached to it, then outputs the answer.
-Like the other clusters, the root owns the job and sub-nodes plug into its ports with dashed connections:
-
-- **Model** (exactly one): **Anthropic Model** calls Claude through the Messages API. Its credential is a
-  **Header** credential named `x-api-key` that holds your API key, and it is only ever sent to `api.anthropic.com`
-  (list that under the credential's allowed hosts). The default model is `claude-sonnet-5-5`.
-  **OpenAI-compatible Model** calls the Chat Completions API of OpenAI or of any service or local server that speaks
-  it: set the **Base URL** (OpenAI's by default, without `/chat/completions`), the **Model** name, and optionally a
-  credential (usually Bearer). The key is sent only to the base URL's host, and only if the credential allows it. The
-  HTTP request node's rules apply to the host. Tool calls and results are translated both ways, so the same agent and
-  tools work with either model. If a server rejects `max_completion_tokens`, turn on **Send max_tokens**.
-- **Tools** (none or more): each tool node is one thing the agent may do. It is told to the model under the
-  tool node's name, so give each its own name.
-  - **Query Data Tool** reads records with Medusa's Query, only from the **entities** and **fields** you list. A name
-    ending in `.*` allows everything below it (`items.*` includes `items.variant.title`). For `order`, the
-    amounts are computed by Medusa (discounts and tax included), in the currency's major unit and rounded, without the
-    `raw_*` copies Medusa keeps. Medusa computes item totals only when an order-level total is asked for, so the tool always asks
-    for it and leaves out what the agent did not request. A field or a filter on a
-    field outside the list is refused and the model is told why, so it cannot probe data it may not read. Rows are
-    capped per call (20 by default, up to 100).
-  - **HTTP GET Tool** reads from one web service. The agent chooses a path and query below the **base URL** you set,
-    never another host. Only GET is sent, redirects are not followed, and the HTTP request node's rules apply, so
-    this server and cloud metadata addresses are refused. An optional credential is sent only to hosts it allows.
-
-  - **Propose Workflow Tool** is how an agent *changes* things, and it never does it itself. You give it a
-    **workflow id** and an **input schema** (JSON Schema, `type: object` with `properties`). When the agent calls it, the
-    arguments are checked against the schema and recorded as a **proposal**; the workflow is not run. A proposal that
-    does not fit the schema, or has a value starting with `=`, is refused and the model is told why.
-
-The agent is told the task (**Task**, which can be an expression such as `{{ $trigger.data.question }}`) and
-optional standing **Instructions**. It then calls the model, runs the tools the model asks for, and gives the
-results back until the model answers. A tool that fails or is refused is reported to the model as an error, and the
-agent carries on. Output `completed` carries `{ status, text, steps, tool_calls, usage }`. Output `stopped` carries
-the same plus a `reason`, and follows when the agent used all its **model calls** (8 by default, up to 25), used up its
-**token budget** (50,000 input and output tokens by default, up to 500,000), or the model ended without an answer
-(cut off by its token limit, say). `text` is then whatever the model had written.
-
-- **Changes need a person.** The agent's output always has `proposed_actions` (up to 10) and `proposal_summary`, a
-  numbered text for a person to read. To act on them, follow the agent's `completed` output with a **Human approval**
-  node (its message can be `{{ $json.proposal_summary }}`), and its `approved` output with **Apply Agent Actions**.
-  That node runs the proposals only when the input says they were approved, and only the workflows in its **Workflows
-  it may run** list, whatever the agent proposed. If any proposal names another workflow, it is refused before the first
-  one runs. It needs durable mode, as the approval does.
-  - Each action runs in its own transaction, one after another. If one fails, the node stops and follows `failed`
-    (with `applied`, `failed` and `skipped` in its output) instead of raising an error, because a retry would run the
-    actions already done a second time.
-  - If a node after it fails for good, the actions are undone with each workflow's own compensation, newest first.
-  - A rejected or timed-out approval runs nothing. The workflows themselves decide what an action can do, so give the
-    schema only the fields the task needs.
-- **Tools that only read.** Query Data and HTTP GET cannot change anything. Give the agent's `text` to later nodes as data: it is
-  the model's words, and a record or web page it read may have tried to steer it. The agent is told to treat tool
-  results as data and not instructions, which lowers the risk, not to zero.
-- **What leaves your server.** Whatever the tools read, and the task, goes to the model provider. List only the fields
-  the task needs, and leave out personal data such as emails and addresses.
-- **The run log shows every step.** Each model call and each tool call is logged under the agent, with its input and
-  output, so you can see what the agent asked for and what it was given. This includes the data the tools read.
-- **Cost.** Every step sends the whole conversation again, so the token budget is the real limit on cost. An agent
-  stopped by it still used what it spent.
-- Not built yet: memory between runs and streaming. A model node
-  for another provider only has to accept the same input (`system`, `messages`, `tools`, in the shape of Anthropic's
-  Messages API) and return `{ content, stop_reason, usage }`.
-
 ### File nodes: uploads, Excel, PDF and Convert to File
 
 An admin user can start an automation with files. In the editor's **Test run**, a **Files to upload** picker appears when the
@@ -615,8 +548,7 @@ to get arrays of cells, or set a custom delimiter. CSV extraction is capped at
   real-world use of the cluster nodes: a nightly supplier price feed and a 15-minute warehouse stock feed (SFTP into
   Price Sync and Inventory Sync, with guard rails), supplier products reviewed by a person before they are created,
   a daily finance export to SFTP and S3, a marketplace product feed, a VIP tier on lifetime spend, a post-purchase
-  follow-up, a review request timed from delivery, an AI second opinion on high-value orders with a person in charge, an AI
-  morning digest, a daily low-stock and out-of-stock alert, and a once-per-drop low-stock alert. Credentials, addresses and thresholds in them are placeholders that the note on each canvas lists.
+  follow-up, a review request timed from delivery, a daily low-stock and out-of-stock alert, and a once-per-drop low-stock alert. Credentials, addresses and thresholds in them are placeholders that the note on each canvas lists.
 
 ## Install
 
@@ -1349,35 +1281,141 @@ within 30 seconds by the others.
 
 ## Expressions
 
-A parameter value is an expression when it is a string starting with `=`.
-`{{ }}` blocks are evaluated; a value that is exactly one block keeps its type,
-anything else becomes a string.
+Most settings can be a fixed value or an expression. A setting is an expression when its value is **a string that starts
+with `=`**. Inside it, anything in `{{ }}` is evaluated and the rest is plain text:
+
+```text
+=Order {{ $json.display_id }} is {{ $json.total > 10000 ? "large" : "small" }}
+```
+
+Two rules decide what you get back:
+
+- **One block and nothing else keeps its type.** `={{ $json.items }}` is the list itself, `={{ $json.total * 2 }}` is a
+  number, `={{ $json.total > 100 }}` is true or false. Use this for conditions, numbers and lists.
+- **Text around a block makes it a string.** `=Total: {{ $json.total }}` is text. A missing value (`null` or `undefined`)
+  becomes empty text.
+
+A value that does not start with `=` is used as written, even if it contains `{{ }}`.
+
+### What you can read
 
 | Name | Value |
 |---|---|
-| `$json` | the node's input |
-| `$('Node name').json` | the latest output of an earlier node |
-| `$trigger` | `{ type, name, data }` |
-| `$vars` | the automation's `variables` |
+| `$json` | the input of this node: what the node before it produced |
+| `$('Node name').json` | the latest output of an earlier node, by the name shown on the canvas |
+| `$trigger` | `{ type, name, data }`: what started the run. An event trigger's payload is in `$trigger.data` |
+| `$vars` | the automation's variables (thresholds, addresses and the like) |
 | `$workflow` | `{ id, name }` of the automation |
-| `$execution` | `{ id }` of the run |
-| `$now`, `$today` | ISO timestamp and ISO date |
-| `Math`, `JSON`, `Object`, `Array.isArray`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, `isNaN`, `$if`, `$ifEmpty` | helpers |
+| `$execution` | `{ id }` of this run |
+| `$now`, `$today` | the time of the run as an ISO timestamp, and its date (`2026-12-16`) |
+| `$item`, `$index` | only in **Filter** conditions and **Sort**'s `by`: the current list item and its position |
 
-The language is a subset of JavaScript expressions: literals, property access,
-optional chaining, arithmetic, comparison, logical operators, ternaries,
-template literals, array and object literals, spread, and arrow functions with
-an expression body. Methods are limited to the lists in
-`src/expression/methods.ts`, which include the usual string and array methods
-plus helpers such as `first`, `last`, `sum`, `pluck`, `isEmpty`, `toTitleCase`
-and `extractDomain`.
+A field that is not there reads as `undefined`, so `$json.phone` is safe even when no phone was set. Reading **below**
+something that is missing is an error: `$json.customer.email` fails when `customer` itself is missing, and
+`$json.customer?.email` does not. `$('Node name')` is an error if that node has not run yet in this run.
 
-There are no statements, assignment, `new`, `this`, regular expressions or
-loops. Expressions are parsed and evaluated by an interpreter in this package;
-the text is never compiled to JavaScript, so there is no sandbox to escape.
-Only own properties of plain data are readable, `__proto__`, `constructor` and
-`prototype` are always refused, and each evaluation has limits on steps, call
-depth, string length and array length.
+### Examples
+
+Build text:
+
+```text
+=Order {{ $json.display_id }} for {{ $json.email }}
+=stock-{{ $today }}.csv
+=Hello {{ $json.first_name.toTitleCase() }}
+```
+
+Decide:
+
+```text
+={{ $json.total >= $vars.threshold }}
+={{ $json.status === "pending" && $json.items.length > 0 }}
+={{ $json.total > 1000 ? "review" : "ship" }}
+={{ $if($json.total > 100, "large", "small") }}
+```
+
+Use a default when a value may be empty:
+
+```text
+={{ $ifEmpty($json.phone, "no phone on file") }}
+={{ $json.note ?? "none" }}
+```
+
+Work with lists:
+
+```text
+={{ $json.items.map(i => i.quantity).sum() }}
+={{ $json.items.pluck("sku").join(", ") }}
+={{ $json.items.filter(i => i.quantity > 1).length }}
+={{ $json.items.first().title }}
+```
+
+Use data from an earlier node:
+
+```text
+={{ $('Read stock levels').json.data.length }}
+={{ $('Find Orders').json.orders[0].id }}
+```
+
+Keep rows in a **Filter** node, where `$item` is one row:
+
+```text
+={{ $item.stocked_quantity - $item.reserved_quantity <= $vars.threshold }}
+```
+
+Round and format numbers:
+
+```text
+={{ Math.round($json.total * 100) / 100 }}
+={{ $json.total.toFixed(2) }}
+={{ $json.sku.toUpperCase().replaceAll(" ", "-") }}
+```
+
+### What is available
+
+The language is a subset of JavaScript expressions: literals, property access, optional chaining (`?.`), arithmetic,
+comparison, `&&`, `||`, `??`, ternaries, template literals, array and object literals, spread, and arrow functions with an
+expression body (`i => i.quantity`).
+
+**Globals:** `Math` (`abs`, `ceil`, `floor`, `round`, `trunc`, `sign`, `sqrt`, `pow`, `min`, `max`, `random`, `PI`, `E`),
+`JSON` (`parse`, `stringify`), `Object` (`keys`, `values`, `entries`, `fromEntries`), `Array.isArray`, `Number`, `String`,
+`Boolean`, `parseInt`, `parseFloat`, `isNaN`, `$if(condition, whenTrue, whenFalse)` and `$ifEmpty(value, fallback)`.
+
+**Methods** exist only for the lists below; anything else is an error, whatever JavaScript itself would allow.
+
+| On | Methods |
+|---|---|
+| Text | `toUpperCase`, `toLowerCase`, `trim`, `trimStart`, `trimEnd`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `slice`, `substring`, `charAt`, `at`, `concat`, `split`, `replace`, `replaceAll`, `repeat`, `padStart`, `padEnd`, `localeCompare`, `toString` |
+| Text (extra) | `isEmpty`, `isNotEmpty`, `toNumber`, `toBoolean`, `toTitleCase`, `isEmail`, `extractDomain`, `parseJson`, `urlEncode`, `urlDecode`, `base64Encode`, `base64Decode`, `toTimestamp` |
+| Lists | `map`, `filter`, `find`, `findIndex`, `some`, `every`, `flatMap`, `reduce`, `sort`, `reverse`, `includes`, `indexOf`, `slice`, `concat`, `flat`, `at`, `join` |
+| Lists (extra) | `first`, `last`, `isEmpty`, `isNotEmpty`, `sum`, `average`, `min`, `max`, `unique`, `compact`, `pluck` |
+| Numbers | `toFixed`, `toString`, `round`, `floor`, `ceil`, `abs`, `isEven`, `isOdd`, `toBoolean` |
+| Objects | `keys`, `values`, `entries`, `isEmpty`, `isNotEmpty`, `hasField`, `removeField`, `merge` |
+| Booleans | `toString`, `toNumber` |
+
+### Limits and safety
+
+There are no statements, assignment, `new`, `this`, regular expressions or loops (use `map`, `filter` and `reduce`, or
+the Loop node). An expression cannot return a function.
+
+Expressions are parsed and run by an interpreter in this package. The text is never compiled to JavaScript, so there is
+no sandbox to escape. Only own properties of plain data are readable, `__proto__`, `constructor` and `prototype` are
+always refused, and each evaluation is capped at 50,000 steps, a call depth of 64, strings of 100,000 characters and
+lists of 10,000 items.
+
+### When it goes wrong
+
+- A syntax error (a missing `}}`, an unclosed bracket) is reported with the position in the expression, and the editor's expression preview shows it.
+- A runtime error, such as calling `.toFixed` on text, an unknown method, or a limit being hit, fails the node with the
+  expression's error message. **Test run** shows what each node received, which is the quickest way to see what
+  `$json` holds.
+- Use `?.`, `??`, `$ifEmpty` and `$if` for data that may be missing.
+
+### Coming from n8n
+
+The syntax is deliberately close to n8n's, but this is not n8n's engine. It does not support arbitrary JavaScript,
+`$input`, `$node["Name"]`, `$items()`, `$env`, `.item`, Luxon dates, or n8n's other helper methods. Use
+`$('Node name').json` for earlier nodes, `$vars` for settings, and the method tables above for helpers. Expressions that
+need more belong in a node, not in a setting.
 
 ## Durable mode
 
@@ -1525,117 +1563,14 @@ rather than automatically resending a possibly delivered email.
   catalog without JSON
 - Per-permission access control on the admin routes, including who may use which credential
 
-## Development
+## Roadmap
 
-```bash
-npm test            # unit tests
-npm run test:integration # needs Postgres and Redis, see below
-npm run typecheck
-npm run build
-npm run dev         # rebuild on change and push to apps that ran plugin:add
-npm run db:generate # needs DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD, DB_NAME
-```
+Planned features are in [ROADMAP.md](https://github.com/kowalski21/medusa-plugin-automations/blob/main/ROADMAP.md).
 
-### Running the plugin locally
+## Contributing
 
-You develop the plugin in this directory and run it inside a Medusa app. Medusa's
-yalc workflow links the two, so a rebuild here shows up in the app without
-publishing to npm.
+To run the plugin from source, see [CONTRIBUTING.md](https://github.com/kowalski21/medusa-plugin-automations/blob/main/CONTRIBUTING.md).
 
-**What you need:** Node 22 or newer, Postgres, and Redis (event triggers and durable
-runs use the Redis modules). The app must use the same `@medusajs/*` version as this
-plugin's peer dependencies (`2.22.6` at the time of writing); a mismatch gives
-duplicate copies of the framework and odd failures.
+## License
 
-**1. Set up the plugin** (once, in this directory)
-
-```bash
-npm install
-npm install --save-dev yalc   # only if the next step says it cannot find yalc
-npx medusa plugin:publish     # builds the plugin and puts it in the local yalc store
-```
-
-**2. Add it to a Medusa app** (once, in the app's directory)
-
-```bash
-npx medusa plugin:add medusa-plugin-automations
-```
-
-Then register it in the app's `medusa-config.ts`, as in [Install](#install): the
-plugin entry plus the Redis event bus and workflow engine modules. A minimal `.env`
-for the app:
-
-```bash
-DATABASE_URL=postgres://user:password@localhost:5432/my-app
-REDIS_URL=redis://localhost:6379
-STORE_CORS=http://localhost:8000
-ADMIN_CORS=http://localhost:5173,http://localhost:9000
-AUTH_CORS=http://localhost:5173,http://localhost:9000
-JWT_SECRET=supersecret
-COOKIE_SECRET=supersecret
-```
-
-Create the plugin's tables and an admin user, once:
-
-```bash
-npx medusa db:migrate
-npx medusa user -e admin@example.com -p supersecret
-```
-
-**3. Run both** (two terminals)
-
-```bash
-# in this directory: rebuilds on every change and pushes it to the app
-npm run dev
-
-# in the app
-npx medusa develop
-```
-
-Open the admin at <http://localhost:9000/app> and look for **Automations** in the
-sidebar.
-
-**While you work**
-
-- Changes to the admin (`src/admin`) are picked up by the app's dev server. If a
-  republished build looks stale, exclude the plugin's admin entry from Vite's
-  dependency prebundle in the app's `medusa-config.ts`:
-
-  ```ts
-  admin: {
-    vite: () => ({ optimizeDeps: { exclude: ["medusa-plugin-automations/admin"] } }),
-  },
-  ```
-
-- Changes to server code (nodes, routes, the runner) need the app to load the new
-  build. If a change does not appear, restart `medusa develop`.
-- After changing a data model in `src/modules/automation/models`, generate a
-  migration here and apply it in the app:
-
-  ```bash
-  DB_HOST=localhost DB_PORT=5432 DB_USERNAME=user DB_PASSWORD=password DB_NAME=my-app npm run db:generate
-  # then, in the app
-  npx medusa db:migrate
-  ```
-
-- Run `npm test` (unit tests) and `npm run typecheck` before committing. The
-  integration tests need their own Postgres and Redis; see below.
-
-**Trying a node of your own.** Register it from the app, for example at the top of
-`medusa-config.ts` or in a loader, with `registerNode` from
-`medusa-plugin-automations/nodes`; see [Custom nodes](#custom-nodes).
-
-If the plugin gains a dependency after the app added it (for example
-`@xyflow/react` for the admin), npm may keep the old lockfile entry and not
-install it, and the whole admin then fails to compile with `Failed to resolve
-import`. Install the package in the app (`npm install <package>`); a normal
-registry install of the plugin brings it in by itself.
-
-### Integration tests
-
-`npm run test:integration` boots this directory as a Medusa app using
-`medusa-config.ts`. It needs a Postgres server and a Redis server. Defaults are
-set in `integration-tests/setup.js` and can be overridden with environment
-variables: `DB_HOST` (must be `localhost`, because the Medusa test runner only
-disables SSL for that host name), `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` and
-`REDIS_URL`. The runner creates and drops its own databases.
+MIT

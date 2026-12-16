@@ -3,17 +3,29 @@
   "version": "0.0.1",
   "description": "Medusa plugin: user-defined automations (triggers, nodes, expressions) on top of the workflow engine",
   "license": "MIT",
+  "author": "Douglas Amoo-Sargon",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kowalski21/medusa-plugin-automations.git"
+  },
+  "homepage": "https://github.com/kowalski21/medusa-plugin-automations#readme",
+  "bugs": {
+    "url": "https://github.com/kowalski21/medusa-plugin-automations/issues"
+  },
   "medusaPluginManager": {
     "schemaVersion": 1,
     "label": "Automations",
     "providerId": "automations",
-    "medusaVersions": ["2.22.6"],
+    "medusaVersions": [
+      "^2.22.6"
+    ],
     "adminPath": "/automations",
     "migrations": true,
     "cleanup": "automation-data"
   },
   "files": [
     ".medusa/server/**",
+    "!.medusa/server/**/*.spec.*",
     "bin/**"
   ],
   "exports": {
@@ -45,7 +57,8 @@
     "db:generate": "medusa plugin:db:generate",
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --config jest.integration.config.js --runInBand --forceExit"
+    "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --config jest.integration.config.js --runInBand --forceExit",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "@medusajs/admin-sdk": "2.22.6",
@@ -75,16 +88,16 @@
     "yalc": "^1.0.0-pre.53"
   },
   "peerDependencies": {
-    "@medusajs/admin-sdk": "2.22.6",
-    "@medusajs/framework": "2.22.6",
-    "@medusajs/icons": "2.22.6",
-    "@medusajs/js-sdk": "2.22.6",
-    "@medusajs/medusa": "2.22.6",
-    "@medusajs/ui": "4.2.13",
+    "@medusajs/admin-sdk": "^2.22.6",
+    "@medusajs/framework": "^2.22.6",
+    "@medusajs/icons": "^2.22.6",
+    "@medusajs/js-sdk": "^2.22.6",
+    "@medusajs/medusa": "^2.22.6",
+    "@medusajs/ui": "^4.2.13",
     "@tanstack/react-query": "^5.64.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "7.18.2",
+    "react-router-dom": "^7.18.2",
     "typescript": ">=5"
   },
   "peerDependenciesMeta": {
@@ -138,5 +151,8 @@
   },
   "bin": {
     "medusa-automations": "bin/cli.js"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
