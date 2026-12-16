@@ -34,7 +34,7 @@ npx medusa plugin:publish     # builds the plugin and puts it in the local yalc 
 **2. Add it to a Medusa app** (once, in the app's directory)
 
 ```bash
-npx medusa plugin:add medusa-plugin-automations
+npx medusa plugin:add @kowalski21/medusa-plugin-automations
 ```
 
 Then register it in the app's `medusa-config.ts`, as in the Install section of the README: the
@@ -79,7 +79,7 @@ sidebar.
 
   ```ts
   admin: {
-    vite: () => ({ optimizeDeps: { exclude: ["medusa-plugin-automations/admin"] } }),
+    vite: () => ({ optimizeDeps: { exclude: ["@kowalski21/medusa-plugin-automations/admin"] } }),
   },
   ```
 
@@ -99,7 +99,7 @@ sidebar.
 
 **Trying a node of your own.** Register it from the app, for example at the top of
 `medusa-config.ts` or in a loader, with `registerNode` from
-`medusa-plugin-automations/nodes`; see Custom nodes in the README.
+`@kowalski21/medusa-plugin-automations/nodes`; see Custom nodes in the README.
 
 If the plugin gains a dependency after the app added it (for example
 `@xyflow/react` for the admin), npm may keep the old lockfile entry and not
